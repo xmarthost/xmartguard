@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/xmarthost/xmartguard/agent/internal/settings"
 	"golang.org/x/sys/unix"
 )
 
@@ -2652,5 +2653,40 @@ func TestRulesSweepOnlyWhenTurnedOn(t *testing.T) {
 	}
 	if last("rules_hints:"+DetectionVersion) == 0 {
 		t.Fatal("sweep did not run when turned on")
+	}
+}
+
+// Owner, 2026-11-14: a full scan on the day and time the administrator
+// chooses, weekly or monthly; off by default; started once per date.
+func TestScheduleDue(t *testing.T) {
+	pk := ScheduleZone("Asia/Karachi")
+	at := func(s string) time.Time {
+		v, err := time.ParseInLocation("2006-01-02 15:04", s, pk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	weekly := settings.ScanSchedule{Enabled: true, Every: "weekly", Weekday: 6, Time: "03:30"} // Saturday
+	for _, c := range []struct {
+		fs   settings.ScanSchedule
+		now  string
+		last int64
+		want bool
+	}{
+		{weekly, "2026-11-14 03:30", 0, true},                                                             // Saturday, on time
+		{weekly, "2026-11-14 08:00", 0, true},                                                             // within the window (a scan was running)
+		{weekly, "2026-11-14 03:29", 0, false},                                                            // not yet
+		{weekly, "2026-11-14 10:00", 0, false},                                                            // window over
+		{weekly, "2026-11-15 03:30", 0, false},                                                            // Sunday
+		{weekly, "2026-11-14 04:00", at("2026-11-14 03:31").Unix(), false},                                // already started today
+		{weekly, "2026-11-14 04:00", at("2026-11-07 03:31").Unix(), true},                                 // started last week
+		{settings.ScanSchedule{Every: "weekly", Weekday: 6, Time: "03:30"}, "2026-11-14 03:30", 0, false}, // off
+		{settings.ScanSchedule{Enabled: true, Every: "monthly", MonthDay: 14, Time: "23:00"}, "2026-11-14 23:05", 0, true},
+		{settings.ScanSchedule{Enabled: true, Every: "monthly", MonthDay: 15, Time: "23:00"}, "2026-11-14 23:05", 0, false},
+	} {
+		if got := ScheduleDue(c.fs, at(c.now), c.last); got != c.want {
+			t.Errorf("%+v at %s (last %d): %v", c.fs, c.now, c.last, got)
+		}
 	}
 }

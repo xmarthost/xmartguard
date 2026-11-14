@@ -800,7 +800,7 @@ func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64
 	// New detection rules: the files they are about, gently (hints.go),
 	// only when the administrator turned the sweep on (RulesSweep), once
 	// per set of rules and not before HintDelay after the start.
-	hintKey, fullKey := "rules_hints:"+DetectionVersion, "rules_full:"+DetectionVersion
+	hintKey := "rules_hints:" + DetectionVersion
 	started := time.Now()
 	var sweeping atomic.Bool
 	maybeSweep := func() {
@@ -825,7 +825,8 @@ func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64
 			maybeSweep()
 		}
 	}()
-	t := time.NewTicker(15 * time.Minute)
+	// Every minute: the chosen full-scan time is kept to the minute.
+	t := time.NewTicker(time.Minute)
 	defer t.Stop()
 	for {
 		maybeSweep()
@@ -834,17 +835,17 @@ func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64
 		// Run at night (02:00-05:00 in the schedule's time zone, whatever
 		// the server's clock is set to) at most once per period: not at
 		// midnight, when hosting servers run most of their users' cron jobs.
-		weekend := now.Weekday() == time.Saturday || now.Weekday() == time.Sunday
+		// The administrator's full-scan schedule (weekly or monthly, a day
+		// and a time); a scan running then is waited for, up to 6 hours.
+		if cfg.Enabled && ScheduleDue(cfg.FullSchedule, now, lastRun("scheduled_full")) {
+			if _, err := s.Start("full", "", "scheduler: scheduled full scan"); err == nil {
+				markRun("scheduled_full")
+				markRun("weekly")
+				markRun("daily")
+			}
+		}
 		if cfg.Enabled && now.Hour() >= ScheduleFrom && now.Hour() < ScheduleTo {
-			if weekend && (cfg.WeeklyScan || cfg.DailyScan) && lastRun(fullKey) == 0 {
-				// Once per set of new rules, on a weekend night: the whole
-				// server, in place of that night's sweep.
-				if _, err := s.Start("full", "", "scheduler: new detection rules"); err == nil {
-					markRun(fullKey)
-					markRun("weekly")
-					markRun("daily")
-				}
-			} else if cfg.WeeklyScan && now.Weekday() == time.Sunday && now.Unix()-lastRun("weekly") > 6*86400 {
+			if cfg.WeeklyScan && now.Weekday() == time.Sunday && now.Unix()-lastRun("weekly") > 6*86400 {
 				if _, err := s.Start("weekly", "", "scheduler"); err == nil {
 					markRun("weekly")
 				}

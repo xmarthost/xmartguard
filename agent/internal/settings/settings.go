@@ -29,6 +29,15 @@ const (
 	ActionDisable    = "disable"
 )
 
+// ScanSchedule: when a scheduled scan runs, in the scanner's ScheduleTZ.
+type ScanSchedule struct {
+	Enabled  bool   `json:"enabled"`
+	Every    string `json:"every"`     // "weekly" or "monthly"
+	Weekday  int    `json:"weekday"`   // weekly: 0 Sunday ... 6 Saturday
+	MonthDay int    `json:"month_day"` // monthly: 1-28
+	Time     string `json:"time"`      // "HH:MM"
+}
+
 type Scanner struct {
 	Enabled          bool   `json:"enabled"`
 	Realtime         bool   `json:"realtime"`
@@ -44,6 +53,13 @@ type Scanner struct {
 	// scans and manual scans. Turned on, the sweep starts within 15
 	// minutes.
 	RulesSweep bool `json:"rules_sweep"`
+	// FullSchedule is a full scan of every account on a day and time the
+	// administrator chooses, every week or every month. Off by default
+	// (owner, 2026-11-14).
+	FullSchedule ScanSchedule `json:"full_schedule"`
+	// ScheduleVersion 1: the weekly scan was turned off once on every
+	// server when the chosen full-scan schedule came (owner, 2026-11-14).
+	ScheduleVersion int `json:"schedule_version"`
 	// ScheduleTZ is the time zone of the nightly scans (daily after
 	// midnight, weekly after midnight on Sunday); "" is Asia/Karachi.
 	ScheduleTZ     string   `json:"schedule_tz"`
@@ -85,7 +101,10 @@ type Scanner struct {
 	// TrimMaxPercent is the largest share of a file Trim may remove.
 	TrimMaxPercent int `json:"trim_max_percent"`
 	// TrimVersion 1: the default limit went from 20% to 50% (owner,
-	// 2026-11-13); a saved 20 (the old default) was raised once.
+	// 2026-11-13); a saved 20 (the old default) was raised once. Versions
+	// are 0 in Defaults: a saved file without the field is loaded over the
+	// defaults, so a default of 1 skipped the change on every existing
+	// server (fixed in 0.24.73).
 	TrimVersion int `json:"trim_version"`
 	// UserScans lets cPanel users start scans of their own home.
 	UserScans bool `json:"user_scans"`
@@ -581,9 +600,10 @@ func Defaults() Settings {
 		Scanner: Scanner{
 			Enabled: true, Realtime: true,
 			VirusAction: ActionQuarantine, SuspiciousAction: ActionNotify, BinaryAction: ActionNotify,
-			DailyScan: true, WeeklyScan: true, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
+			DailyScan: true, WeeklyScan: false, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
+			FullSchedule:   ScanSchedule{Every: "weekly", Weekday: 6, MonthDay: 1, Time: "02:00"},
 			WhitelistUsers: []string{}, WhitelistPaths: []string{}, BlacklistNames: []string{},
-			DeleteSymlinks: false, AutoClean: false, Feeds: true, ClamAV: true, WPCoreRepair: true, Trim: false, TrimMaxPercent: 50, TrimVersion: 1, UserScans: true, YARA: true, DBWhitelist: []Exclusion{}, KeepDays: 60, QuarantineDays: 7, ScanSpeed: "auto",
+			DeleteSymlinks: false, AutoClean: false, Feeds: true, ClamAV: true, WPCoreRepair: true, Trim: false, TrimMaxPercent: 50, UserScans: true, YARA: true, DBWhitelist: []Exclusion{}, KeepDays: 60, QuarantineDays: 7, ScanSpeed: "auto",
 		},
 		Firewall: Firewall{
 			Enabled: true, Provider: "iptables", BruteForce: true, BFThreshold: 5, BFWindowMinutes: 10, BanMinutes: 60,
@@ -873,6 +893,23 @@ func normalize(s *Settings) {
 	}
 	if s.Scanner.TrimMaxPercent <= 0 {
 		s.Scanner.TrimMaxPercent = 50
+	}
+	if s.Scanner.ScheduleVersion < 1 {
+		s.Scanner.WeeklyScan = false
+		s.Scanner.ScheduleVersion = 1
+	}
+	fs := &s.Scanner.FullSchedule
+	if fs.Every != "monthly" {
+		fs.Every = "weekly"
+	}
+	if fs.Weekday < 0 || fs.Weekday > 6 {
+		fs.Weekday = 6
+	}
+	if fs.MonthDay < 1 || fs.MonthDay > 28 {
+		fs.MonthDay = 1
+	}
+	if _, err := time.Parse("15:04", fs.Time); err != nil || len(fs.Time) != 5 {
+		fs.Time = "02:00"
 	}
 	if s.Scanner.TrimVersion < 1 {
 		if s.Scanner.TrimMaxPercent == 20 {

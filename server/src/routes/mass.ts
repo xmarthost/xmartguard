@@ -5,7 +5,7 @@ import type { Pool } from '../db.js';
 import type { Config } from '../config.js';
 import { CommandError, type AgentHub } from '../agents/hub.js';
 import { audit, hasRole, type Role } from '../auth.js';
-import { currentRelease, portalHostIds, updateParams } from '../agents/release.js';
+import { currentRelease, portalHostIds, updateParams, versionLess } from '../agents/release.js';
 import { ACTIONS } from './agent-cmd.js';
 import { scopeAccounts } from '../tenancy.js';
 
@@ -14,7 +14,34 @@ import { scopeAccounts } from '../tenancy.js';
  * agent action with fixed or validated parameters, so a mass operation can
  * never do more than the same action run server by server.
  */
-const OPS: Record<string, { label: string; action: string; params: (p: Record<string, unknown>) => Record<string, unknown> | string }> = {
+/**
+ * The chosen full-scan schedule from a mass operation's form: on/off,
+ * weekly (a weekday) or monthly (a day 1-28), and a time. A string is the
+ * error shown.
+ */
+export function scheduleParams(p: Record<string, unknown>): Record<string, unknown> | string {
+  const enabled = p.enabled === true;
+  const every = p.every === 'monthly' ? 'monthly' : 'weekly';
+  const weekday = Number(p.weekday ?? 6);
+  const monthDay = Number(p.month_day ?? 1);
+  const time = typeof p.time === 'string' ? p.time : '02:00';
+  if (!Number.isInteger(weekday) || weekday < 0 || weekday > 6) return 'choose a weekday';
+  if (!Number.isInteger(monthDay) || monthDay < 1 || monthDay > 28) return 'choose a day of the month from 1 to 28';
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return 'choose a time (HH:MM)';
+  return { scanner: { full_schedule: { enabled, every, weekday, month_day: monthDay, time } } };
+}
+
+/** First agent that runs the chosen full-scan schedule (older ones would ignore it). */
+export const SCHEDULE_MIN_AGENT = '0.24.73';
+
+const OPS: Record<string, { label: string; action: string; params: (p: Record<string, unknown>) => Record<string, unknown> | string; minAgent?: string; schedule?: boolean }> = {
+  scan_schedule: {
+    label: 'Scheduled full scan: set day and time (or turn off)',
+    action: 'settings.set',
+    params: scheduleParams,
+    minAgent: SCHEDULE_MIN_AGENT,
+    schedule: true,
+  },
   quick_scan: { label: 'Start quick scan', action: 'scan.start', params: () => ({ kind: 'quick' }) },
   full_scan: { label: 'Start full scan', action: 'scan.start', params: () => ({ kind: 'full' }) },
   cms_scan: { label: 'Scan websites (CMS)', action: 'cms.scan', params: () => ({}) },
@@ -149,9 +176,9 @@ const Body = z.object({
 export function massRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: AgentHub): void {
   app.get('/api/mass/operations', async (req, reply) => {
     if (!req.user) return reply.code(401).send({ error: 'authentication required' });
-    const ops: { id: string; label: string; role: string; needs_addr: boolean; ip_list?: boolean; modes?: string[] }[] = [
+    const ops: { id: string; label: string; role: string; needs_addr: boolean; ip_list?: boolean; modes?: string[]; schedule?: boolean }[] = [
       ...Object.entries(IP_OPS).map(([id, o]) => ({ id, label: o.label, role: 'operator', needs_addr: true, ip_list: true, modes: o.modes })),
-      ...Object.entries(OPS).map(([id, o]) => ({ id, label: o.label, role: ACTIONS[o.action]?.role ?? 'admin', needs_addr: false })),
+      ...Object.entries(OPS).map(([id, o]) => ({ id, label: o.label, role: ACTIONS[o.action]?.role ?? 'admin', needs_addr: false, ...(o.schedule ? { schedule: true } : {}) })),
     ];
     ops.push({ id: 'update_agent', label: 'Update agent to the latest version', role: 'admin', needs_addr: false });
     return { operations: ops.filter((o) => hasRole(req.user!, o.role as Role)) };
@@ -168,6 +195,7 @@ export function massRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: A
     let actionParams: Record<string, unknown> = {};
     let role: Role;
     let timeoutMs = 60_000;
+    let minAgent = '';
     const rel = op === 'update_agent' ? currentRelease(cfg.downloadsDir) : null;
     const ipOp = IP_OPS[op];
     let ip: { mode: 'add' | 'delete'; addrs: string[]; comment: string } | null = null;
@@ -196,6 +224,7 @@ export function massRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: A
       if (typeof p === 'string') return reply.code(400).send({ error: p });
       action = o.action;
       actionParams = p;
+      minAgent = o.minAgent ?? '';
       role = spec.role;
       timeoutMs = spec.timeoutMs ?? 60_000;
       if (action === 'scan.start') actionParams.initiator = user.email;
@@ -203,10 +232,10 @@ export function massRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: A
     if (!hasRole(user, role)) return reply.code(403).send({ error: 'insufficient permissions' });
 
     const { rows } = await pool.query(
-      "SELECT id, hostname, inventory->>'arch' AS arch FROM servers WHERE account_id = ANY($1::uuid[]) AND status = 'active' AND id = ANY($2::uuid[])",
+      "SELECT id, hostname, agent_version, inventory->>'arch' AS arch FROM servers WHERE account_id = ANY($1::uuid[]) AND status = 'active' AND id = ANY($2::uuid[])",
       [await scopeAccounts(pool, user.accountId), server_ids],
     );
-    const servers = rows as { id: string; hostname: string; arch: string | null }[];
+    const servers = rows as { id: string; hostname: string; agent_version: string | null; arch: string | null }[];
     const results: { server_id: string; hostname: string; ok: boolean; error?: string; data?: unknown }[] = [];
     // Run with limited concurrency so a big fleet does not overload the portal.
     let next = 0;
@@ -214,6 +243,11 @@ export function massRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: A
       while (next < servers.length) {
         const s = servers[next++];
         const params = action === 'agent.update' ? updateParams(rel!, s.arch) : actionParams;
+        if (minAgent && versionLess(String(s.agent_version ?? '0').replace(/-.*$/, ''), minAgent)) {
+          // An older agent would save the setting and ignore it.
+          results.push({ server_id: s.id, hostname: s.hostname, ok: false, error: `agent too old for this operation (update the agent to ${minAgent} or later)` });
+          continue;
+        }
         try {
           if (ip) {
             const addrs = await runIpOp(hub, s.id, ipOp!.kind, ip.mode, ip.addrs, ip.comment);

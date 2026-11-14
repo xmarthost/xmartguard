@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, startHarness, type Harness } from './helpers.js';
 import { createOwner } from '../src/routes/users.js';
-import { parseAddrs } from '../src/routes/mass.js';
+import { parseAddrs, scheduleParams } from '../src/routes/mass.js';
 
 let h: Harness;
 let c: Client;
@@ -130,6 +130,41 @@ describe('agent updates and the portal host', () => {
       h.hub.command = oldCmd;
       h.cfg.downloadsDir = oldDir;
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('scheduled full scan on many servers', () => {
+  it('validates the schedule, sends it as a setting and skips older agents', async () => {
+    expect(scheduleParams({ enabled: true, every: 'monthly', month_day: 29, time: '02:00' })).toMatch(/1 to 28/);
+    expect(scheduleParams({ enabled: true, time: '24:00' })).toMatch(/time/);
+    expect(scheduleParams({ enabled: true, every: 'weekly', weekday: 3, time: '23:15' })).toEqual({
+      scanner: { full_schedule: { enabled: true, every: 'weekly', weekday: 3, month_day: 1, time: '23:15' } },
+    });
+    expect((await c.req('POST', '/api/mass/run', { op: 'scan_schedule', server_ids: serverIds, params: { enabled: true, time: 'x' } })).status).toBe(400);
+
+    await h.pool.query("UPDATE servers SET agent_version = '0.24.73' WHERE id = $1", [serverIds[0]]);
+    const sent: { id: string; action: string; params: unknown }[] = [];
+    const oldCmd = h.hub.command;
+    h.hub.command = (async (id: string, action: string, params: unknown) => {
+      sent.push({ id, action, params });
+      return { ok: true };
+    }) as typeof h.hub.command;
+    try {
+      const r = await c.req('POST', '/api/mass/run', {
+        op: 'scan_schedule',
+        server_ids: serverIds,
+        params: { enabled: true, every: 'monthly', month_day: 15, time: '03:30' },
+      });
+      expect(r.status).toBe(200);
+      expect(r.body).toMatchObject({ total: 2, ok: 1 });
+      expect(sent).toEqual([
+        { id: serverIds[0], action: 'settings.set', params: { scanner: { full_schedule: { enabled: true, every: 'monthly', weekday: 6, month_day: 15, time: '03:30' } } } },
+      ]);
+      const old = r.body.results.find((x: { hostname: string }) => x.hostname === 'web2');
+      expect(old.error).toMatch(/agent too old/);
+    } finally {
+      h.hub.command = oldCmd;
     }
   });
 });

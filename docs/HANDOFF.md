@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.72** (see `VERSION`).
+- Current release: **0.24.73** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,25 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.73: weekly scan off; chosen full-scan schedule**
+  (2026-11-14, owner). The weekly scan (files changed in 7 days) is turned
+  off once on every server (`scanner.schedule_version` 1; it can be turned
+  back on in Settings); daily stays. New `scanner.full_schedule`
+  {enabled (default off), every weekly|monthly, weekday 0-6, month_day
+  1-28, time HH:MM} in the server's scan time zone: a full scan of every
+  account on that day from that time (started within the minute; up to 6
+  hours later if another scan was running), once per date
+  (`ScheduleDue`, scheduler ticks every minute now). The weekend full scan
+  once per DetectionVersion is gone. Settings > Virus Scanner > Scheduled
+  full scan; Mass Operations "Scheduled full scan: set day and time (or
+  turn off)" (`scan_schedule`, validated by `scheduleParams`, agents before
+  0.24.73 are reported "agent too old" instead of saving a setting they
+  ignore). Fixed with it: settings versions defaulted to 1, so a saved file
+  without the field (loaded over Defaults) skipped one-time changes — the
+  0.24.64 trim limit 20% -> 50% never reached existing servers; versions
+  are 0 in Defaults now and normalize raises them. Tests:
+  TestScheduleDefaultsAndMigrationOnSavedFile, TestScheduleDue, portal
+  mass.test "scheduled full scan on many servers".
 - **Release 0.24.72: Repeat Infections pages; new-rules sweep off by
   default** (2026-11-14, owner's request). Agent `findings.reinfected`
   (core/reinfected.go): per account over 7/30/90 days, quarantined files

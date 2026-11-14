@@ -10,6 +10,48 @@ import { LearnedExclusions, RuleExclusionsEditor, type LearnedExclusion, type Ru
 import { SettingsHistory } from '../components/SettingsHistory';
 import { AccountExceptions } from '../components/AccountExceptions';
 
+export interface FullSchedule {
+  enabled: boolean;
+  every: 'weekly' | 'monthly';
+  weekday: number;
+  month_day: number;
+  time: string;
+}
+
+export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const DEFAULT_FULL_SCHEDULE: FullSchedule = { enabled: false, every: 'weekly', weekday: 6, month_day: 1, time: '02:00' };
+
+/** The chosen full-scan schedule's fields (Settings and Mass Operations). */
+export function FullScheduleFields({ value, onChange, disabled }: { value: FullSchedule; onChange: (v: FullSchedule) => void; disabled?: boolean }) {
+  const set = (p: Partial<FullSchedule>) => onChange({ ...value, ...p });
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select className="input w-32" disabled={disabled} value={value.every} onChange={(e) => set({ every: e.target.value as FullSchedule['every'] })}>
+        <option value="weekly">Weekly</option>
+        <option value="monthly">Monthly</option>
+      </select>
+      {value.every === 'weekly' ? (
+        <select className="input w-36" disabled={disabled} value={value.weekday} onChange={(e) => set({ weekday: Number(e.target.value) })}>
+          {WEEKDAYS.map((d, i) => (
+            <option key={d} value={i}>
+              {d}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <select className="input w-36" disabled={disabled} value={value.month_day} onChange={(e) => set({ month_day: Number(e.target.value) })}>
+          {Array.from({ length: 28 }, (_, i) => i + 1).map((d) => (
+            <option key={d} value={d}>
+              Day {d}
+            </option>
+          ))}
+        </select>
+      )}
+      <input type="time" className="input w-32" disabled={disabled} value={value.time} onChange={(e) => e.target.value && set({ time: e.target.value })} />
+    </div>
+  );
+}
+
 interface ScannerS {
   enabled: boolean;
   realtime: boolean;
@@ -19,6 +61,7 @@ interface ScannerS {
   daily_scan: boolean;
   weekly_scan: boolean;
   rules_sweep?: boolean;
+  full_schedule?: FullSchedule;
   max_file_size_mb: number;
   whitelist_users: string[];
   whitelist_paths: string[];
@@ -434,11 +477,26 @@ function ScannerSection({ s, meta, admin, busy, onSave }: { s: ScannerS; meta: M
             value={s.daily_scan && s.weekly_scan ? 'both' : s.daily_scan ? 'daily' : s.weekly_scan ? 'weekly' : 'off'}
             onChange={(e) => onSave({ daily_scan: e.target.value === 'daily' || e.target.value === 'both', weekly_scan: e.target.value === 'weekly' || e.target.value === 'both' })}
           >
-            <option value="both">Daily + weekly (recommended)</option>
-            <option value="daily">Daily</option>
+            <option value="daily">Daily (recommended)</option>
+            <option value="both">Daily + weekly</option>
             <option value="weekly">Weekly</option>
             <option value="off">Off (realtime and manual scans only)</option>
           </select>
+        </SettingRow>
+        <SettingRow
+          title="Scheduled full scan"
+          desc={`A full scan of every account on the day and time you choose (${tzLabel(s.schedule_tz)}), every week or every month. Off by default: a full scan reads every file on the server.`}
+        >
+          <div className="flex flex-col items-end gap-2">
+            <Toggle
+              on={!!s.full_schedule?.enabled}
+              disabled={dis}
+              onChange={(v) => onSave({ full_schedule: { ...DEFAULT_FULL_SCHEDULE, ...s.full_schedule, enabled: v } })}
+            />
+            {s.full_schedule?.enabled && (
+              <FullScheduleFields value={{ ...DEFAULT_FULL_SCHEDULE, ...s.full_schedule }} disabled={dis} onChange={(v) => onSave({ full_schedule: v })} />
+            )}
+          </div>
         </SettingRow>
         <SettingRow
           title="Extra signature feeds"

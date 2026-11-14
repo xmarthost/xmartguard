@@ -191,3 +191,36 @@ func TestTrimLimitDefaultRaisedOnce(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 2026-11-14: the weekly scan is turned off once on every server,
+// the chosen full-scan schedule is off by default, and the one-time
+// changes reach a settings file saved before them (loaded over Defaults).
+func TestScheduleDefaultsAndMigrationOnSavedFile(t *testing.T) {
+	t.Setenv("XG_CONFIG_DIR", t.TempDir())
+	if err := os.MkdirAll(os.Getenv("XG_CONFIG_DIR"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	old := `{"scanner":{"enabled":true,"daily_scan":true,"weekly_scan":true,"trim_max_percent":20}}`
+	if err := os.WriteFile(filepath.Join(os.Getenv("XG_CONFIG_DIR"), "settings.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc := st.Get().Scanner
+	if sc.WeeklyScan || !sc.DailyScan || sc.TrimMaxPercent != 50 || sc.ScheduleVersion != 1 || sc.TrimVersion != 1 {
+		t.Errorf("migrated: weekly %v daily %v trim %d versions %d/%d", sc.WeeklyScan, sc.DailyScan, sc.TrimMaxPercent, sc.ScheduleVersion, sc.TrimVersion)
+	}
+	if fs := sc.FullSchedule; fs.Enabled || fs.Every != "weekly" || fs.Time != "02:00" {
+		t.Errorf("schedule default: %+v", fs)
+	}
+	// Turned back on by the administrator, the weekly scan stays on.
+	if _, err := st.Patch([]byte(`{"scanner":{"weekly_scan":true,"full_schedule":{"enabled":true,"every":"monthly","month_day":40,"time":"25:99"}}}`)); err != nil {
+		t.Fatal(err)
+	}
+	sc = st.Get().Scanner
+	if !sc.WeeklyScan || sc.FullSchedule.MonthDay != 1 || sc.FullSchedule.Time != "02:00" || !sc.FullSchedule.Enabled || sc.FullSchedule.Every != "monthly" {
+		t.Errorf("after patch: weekly %v %+v", sc.WeeklyScan, sc.FullSchedule)
+	}
+}

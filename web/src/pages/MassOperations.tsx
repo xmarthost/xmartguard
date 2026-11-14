@@ -5,6 +5,7 @@ import { useApi } from '../hooks';
 import { useAuth } from '../auth';
 import { Breadcrumb, Empty, ErrorBox, PageLoader, StatusDot } from '../components/ui';
 import { Card, useAction } from '../components/controls';
+import { DEFAULT_FULL_SCHEDULE, FullScheduleFields, WEEKDAYS, type FullSchedule } from './Settings';
 
 interface Op {
   id: string;
@@ -13,6 +14,7 @@ interface Op {
   needs_addr: boolean;
   ip_list?: boolean;
   modes?: ('add' | 'delete')[];
+  schedule?: boolean;
 }
 
 interface AddrFail {
@@ -72,6 +74,7 @@ export default function MassOperations() {
   const [addrs, setAddrs] = useState('');
   const [mode, setMode] = useState<'add' | 'delete'>('add');
   const [reason, setReason] = useState('');
+  const [sched, setSched] = useState<FullSchedule>({ ...DEFAULT_FULL_SCHEDULE, enabled: true });
   const [result, setResult] = useState<RunResult | null>(null);
   const { run, busy } = useAction();
 
@@ -96,9 +99,13 @@ export default function MassOperations() {
     if (!chosen) return;
     // Every selected server, also those the filter hides now.
     const names = (servers.data?.servers ?? []).filter((s) => sel.includes(s.id)).map((s) => s.hostname);
-    const what = chosen.needs_addr ? ` — ${curMode === 'add' ? 'add' : 'delete'} ${lines.length} IP${lines.length === 1 ? '' : 's'}` : '';
+    const what = chosen.needs_addr
+      ? ` — ${curMode === 'add' ? 'add' : 'delete'} ${lines.length} IP${lines.length === 1 ? '' : 's'}`
+      : chosen.schedule
+        ? ` — ${!sched.enabled ? 'off' : `${sched.every === 'weekly' ? `every ${WEEKDAYS[sched.weekday]}` : `day ${sched.month_day} of every month`} at ${sched.time}`}`
+        : '';
     if (!confirm(`${chosen.label}${what} on ${sel.length} server(s)?\n\n${names.slice(0, 15).join('\n')}${names.length > 15 ? '\n…' : ''}`)) return;
-    const params = chosen.needs_addr ? { addrs, mode: curMode, reason } : {};
+    const params = chosen.needs_addr ? { addrs, mode: curMode, reason } : chosen.schedule ? { ...sched } : {};
     const r = await run(() => api<RunResult>('POST', '/api/mass/run', { op, server_ids: sel, params }), (x) => `${x.ok} of ${x.total} servers succeeded`);
     if (r) setResult(r);
   };
@@ -202,6 +209,23 @@ export default function MassOperations() {
                   </p>
                 </div>
                 {curMode === 'add' && <input className="input" placeholder="Reason (optional)" maxLength={200} value={reason} onChange={(e) => setReason(e.target.value)} />}
+              </div>
+            )}
+            {chosen?.schedule && (
+              <div className="mt-3 space-y-3 text-sm">
+                <div className="flex gap-5">
+                  <label className="flex items-center gap-2">
+                    <input type="radio" name="mass-sched" checked={sched.enabled} onChange={() => setSched({ ...sched, enabled: true })} /> On
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <input type="radio" name="mass-sched" checked={!sched.enabled} onChange={() => setSched({ ...sched, enabled: false })} /> Off
+                  </label>
+                </div>
+                {sched.enabled && <FullScheduleFields value={sched} onChange={setSched} />}
+                <p className="text-xs text-slate-500">
+                  A full scan of every account on each selected server, in that server's scan time zone (Settings &gt; Virus Scanner). Agents before 0.24.73 are
+                  skipped.
+                </p>
               </div>
             )}
             <button className="btn-primary mt-4 w-full" disabled={busy || !chosen || sel.length === 0 || (chosen.needs_addr && lines.length === 0)} onClick={start}>
