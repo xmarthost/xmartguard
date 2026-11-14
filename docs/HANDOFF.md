@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.70** (see `VERSION`).
+- Current release: **0.24.71** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,31 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.71: three false positives from the 2026-11-14 rules sweeps**
+  (2026-11-14). Fleet review of every "rules" scan (17 servers): the
+  findings were real except (1) PHP.Loader.IncludeNonPHP on the RealHomes
+  theme's admin tabs (business100 tomcompk): the keyword "include" was a
+  folder in an image path ('/framework/include/admin/images/x.png';) -
+  `reIncludeNonPHP` now needs the keyword as a statement (not after
+  / . - \\ or a word character, followed by a space, "(" or a quote);
+  restored 74733-74735. (2) PHP.Planted.InLogsFolder on cPanel's monthly
+  access-log archives of a domain with ".php." in its name (business600
+  verfieds, "...verify.php.code300.info-ssl_log-Nov-2026.gz"): `extOf`
+  keeps such archives (`reLogArchive`) as what they are; newer copies of
+  the logs already exist, the quarantined ones stay. (3) getID3's demos
+  (server1 singlepa demo.mp3header.php, PHP.Backdoor.FileDropper): they
+  die() on their first line; `inertPHP` passed the code after "<?php" to
+  the comment stripper, which then thought it was outside PHP and kept
+  "//" comments, so no file with a leading comment was ever inert, and
+  `reStopNow` now takes a message of literals, __LINE__/__FILE__/__DIR__
+  and basename(__FILE__); restored 97449. Verified real although the AI
+  said clean: Moodle course/lib.php with a bot-cloaking block on top
+  (singlepa), backuply.php with a decoder include (s5 maddchef), the
+  91-byte "FilesMatch php|suspected Deny" PHPLock .htaccess (mqaxcgvu),
+  the header-only "wp-lazyload-<random>-module" fake plugin (isoqar).
+  Tests: TestFleetIncludeWordInPath, TestFleetLogArchiveOfPHPNamedDomain,
+  TestFleetDisabledDemoIsInert (the logs-stash fixture got a statement:
+  a comment-only file is inert now).
 - **Release 0.24.70: a blank file is never AI-malicious** (2026-11-14).
   business700 showed 291 detected XG.AI.Malicious findings, all 0-byte
   index.html (technody, aureonpe, clickcre). The fleet knowledge base held

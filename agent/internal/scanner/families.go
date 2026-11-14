@@ -23,7 +23,10 @@ var (
 	// (The argument stops at the end of the PHP block or the line: a page's
 	// <?php include('header.php') ?> is not an include of the "bg.png");
 	// of its CSS further down.)
-	reIncludeNonPHP = regexp.MustCompile(`(?i)\b(?:include|require)(?:_once)?\b\s*\(?[^;<>\n]{0,200}?\.(?:ico|png|jpe?g|gif|tiff?|bmp|webp|zip|gz|log|dat|tmp|bak|swp|mp3|mp4|pdf|woff2?|ttf|eot)['"]\s*\)?\s*;`)
+	// The keyword stands as a statement: not a folder in a path
+	// ("/framework/include/admin/images/logo.png'", RealHomes theme) and
+	// followed by a space, "(" or a quote.
+	reIncludeNonPHP = regexp.MustCompile(`(?i)(?:^|[^\w$./\\-])(?:include|require)(?:_once)?(?:\s+|\s*\(|['"])\s*\(?[^;<>\n]{0,200}?\.(?:ico|png|jpe?g|gif|tiff?|bmp|webp|zip|gz|log|dat|tmp|bak|swp|mp3|mp4|pdf|woff2?|ttf|eot)['"]\s*\)?\s*;`)
 	// include/require through a stream wrapper that runs code from inside an
 	// archive, the request body or the address itself: zip://up.jpg#x.php,
 	// data://text/plain;base64,…, php://input.

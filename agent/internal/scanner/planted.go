@@ -185,12 +185,17 @@ func appleDouble(content []byte) bool {
 // and the saved page) or only returns a table of strings (PicoFeed's
 // .wsj.com.php site rules). Not a phar: its stub never runs when a file
 // inside it is opened (phar://).
+// stopTerm: a piece of an exit message that runs nothing.
+const stopTerm = `(?:'[^'\\]*'|"[^"\\$]*"|\d+|__LINE__|__FILE__|__DIR__|basename\s*\(\s*__FILE__\s*\))`
+
 func inertPHP(content []byte) bool {
 	c := bytes.TrimLeft(content, " \t\r\n\ufeff")
 	if !bytes.HasPrefix(c, []byte("<?php")) || reHaltCompiler.Match(c) {
 		return false
 	}
-	code := stripPHPComments(c[5:])
+	// The lexer starts outside PHP: give it the open tag too, or a "//"
+	// comment before the first statement stays (getID3's demos).
+	code := stripPHPComments(c)[5:]
 	code = bytes.TrimSpace(code)
 	// Nothing after the tag ("<?php\n", 6 bytes): no code to run.
 	if len(code) == 0 || reStopNow.Match(code) {
@@ -253,7 +258,9 @@ var (
 	reLoadsCode = regexp.MustCompile(`(?i)\b(?:include|require|include_once|require_once|eval|new|static|self|parent)\b|::|<<<`)
 	// exit; die(); die("Access Denied"); (a plain string: nothing in it runs)
 	// (exit(0) too: Sucuri's audit queue and failed-login files.)
-	reStopNow       = regexp.MustCompile(`^(?:exit|die)\s*(?:\(\s*(?:'[^'\\]*'|"[^"\\$]*"|\d+)?\s*\))?\s*(?:;|\?>)`)
+	// exit/die first, its message only literals and the file's own
+	// constants (getID3's demos: die('...'.__LINE__.' in demos/'.basename(__FILE__))).
+	reStopNow       = regexp.MustCompile(`^(?:exit|die)\s*(?:\(\s*(?:` + stopTerm + `(?:\s*\.\s*` + stopTerm + `)*)?\s*\))?\s*(?:;|\?>)`)
 	reGuardThenText = regexp.MustCompile(`(?i)^(?:defined\s*\(\s*['"]\w+['"]\s*\)\s*(?:or|\|\|)\s*(?:exit|die)\s*(?:\(\s*(?:'[^'\\]*'|"[^"\\$]*")?\s*\))?\s*;?\s*\?>)`)
 	reHaltCompiler  = regexp.MustCompile(`(?i)__halt_compiler`)
 	reStrLit        = regexp.MustCompile(`'(?:[^'\\]|\\.)*'|"(?:[^"\\$]|\\.)*"`)

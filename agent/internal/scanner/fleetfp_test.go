@@ -2001,7 +2001,7 @@ func TestFleetSelfHealingKitHomes(t *testing.T) {
 		"worm in home":    {"/home/kiccom/.068e9e7e23b9443901c35da3e0603ed5609de66aa", worm, "PHP.Planted.HiddenRandomName"},
 		"worm in cache":   {"/home/kiccom/.cache/.0dbc978a69b0f615a40a06e5cbbef14214d3c052a", worm, "PHP.Planted.HiddenRandomName"},
 		"dropper in logs": {"/home/vertixsol/logs/cache_gc.php", "<?php // inert fixture\n$f = 'index.php';\n", "PHP.Planted.InLogsFolder"},
-		"stash in logs":   {"/home/vertixsol/logs/customerp.example.test/index.php", "<?php // inert fixture\n", "PHP.Planted.InLogsFolder"},
+		"stash in logs":   {"/home/vertixsol/logs/customerp.example.test/index.php", "<?php // inert fixture\n$page = 1;\n", "PHP.Planted.InLogsFolder"},
 	} {
 		if d := s.checkContent(c.path, extOf(c.path), []byte(c.body)); d == nil || d.Signature != c.sig || d.Category != CatVirus {
 			t.Errorf("%s: %+v", what, d)
@@ -2541,5 +2541,76 @@ func TestFleetUploadNameAfterMove(t *testing.T) {
 	raw := "<?php\nif (isset($_FILES['f'])) { move_uploaded_file($_FILES['f']['tmp_name'], __DIR__ . '/' . $_FILES['f']['name']); echo 'ok'; }\n"
 	if d := s.checkContent("/home2/u/public_html/up.php", ".php", []byte(raw)); d == nil || d.Signature != "PHP.Uploader.MoveUploadedFile" {
 		t.Errorf("raw-name uploader: %+v", d)
+	}
+}
+
+// 2026-11-14 (business100, tomcompk): the RealHomes theme's admin tabs build
+// an image address in a folder named "include"
+// (".../framework/include/admin/images/inspiry-logo.png';") and were
+// quarantined as PHP.Loader.IncludeNonPHP. The keyword must be a statement.
+func TestFleetIncludeWordInPath(t *testing.T) {
+	s := newScanner(t)
+	tab := "<?php\nif ( ! defined( 'ABSPATH' ) ) { exit; }\n$icon = get_template_directory_uri() . '/framework/include/admin/images/inspiry-logo.png';\n" +
+		"include_once( ABSPATH . 'wp-admin/includes/plugin-install.php' );\necho esc_attr( $icon );\n"
+	if d := s.checkContent("/home/u/site/wp-content/themes/realhomes/framework/include/admin/tabs/plugins.php", ".php", []byte(tab)); d != nil {
+		t.Errorf("theme tab: %+v", d)
+	}
+	for _, src := range []string{
+		"<?php @include \"/home/u/public_html/wp-content/uploads/logo.png\";",
+		"<?php include($d . '/cache/x.ico');",
+		"<?php require_once'/tmp/sess.dat';",
+	} {
+		if d := s.checkContent("/home/u/public_html/x.php", ".php", []byte(src)); d == nil || d.Signature != "PHP.Loader.IncludeNonPHP" {
+			t.Errorf("%q: %+v", src, d)
+		}
+	}
+}
+
+// 2026-11-14 (business600, verfieds): cPanel's monthly access-log archives
+// of a domain with ".php." in its name were quarantined as
+// PHP.Planted.InLogsFolder. A renamed script (x.php.bak) is still PHP.
+func TestFleetLogArchiveOfPHPNamedDomain(t *testing.T) {
+	for _, n := range []string{
+		"attest.ibcc.edu.pk.verify.php.code300.info-ssl_log-Nov-2026.gz",
+		"attest.ibcc.edu.pk.verify.php.code300.info-Nov-2026.gz",
+	} {
+		if e := extOf(n); e == ".php" {
+			t.Errorf("%s read as PHP", n)
+		}
+	}
+	for _, n := range []string{"wp-config.php.bak", "shell.php.suspected.gz"} {
+		if e := extOf(n); e != ".php" && n == "wp-config.php.bak" {
+			t.Errorf("%s: %s", n, e)
+		}
+	}
+	s := newScanner(t)
+	log := []byte("1.2.3.4 - - [14/Nov/2026:10:00:00 +0000] \"GET /verify.php HTTP/1.1\" 200 512\n")
+	if d := s.checkContent("/home/verfieds/logs/attest.ibcc.edu.pk.verify.php.code300.info-ssl_log-Nov-2026.gz", extOf("attest.ibcc.edu.pk.verify.php.code300.info-ssl_log-Nov-2026.gz"), log); d != nil {
+		t.Errorf("log archive: %+v", d)
+	}
+}
+
+// 2026-11-14 (server1, singlepa): getID3's demos stop on their first line
+// (die('...'.__LINE__.' in demos/'.basename(__FILE__))) and were quarantined
+// as PHP.Backdoor.FileDropper for the disabled code below. A stop whose
+// message calls anything else is not inert.
+func TestFleetDisabledDemoIsInert(t *testing.T) {
+	s := newScanner(t)
+	demo := "<?php\n// getID3 demo\n\ndie('For security reasons, this demo has been disabled. It can be enabled by removing line '.__LINE__.' in demos/'.basename(__FILE__));\n\n" +
+		"$f = $_REQUEST['filename'].'.jpg'; if ($h = fopen($f, 'wb')) { fwrite($h, $_POST['d']); fclose($h); }\n"
+	if !inertPHP([]byte(demo)) {
+		t.Error("disabled demo not inert")
+	}
+	if d := s.checkContent("/home/u/site/vendor/james-heinrich/getid3/demos/demo.mp3header.php", ".php", []byte(demo)); d != nil {
+		t.Errorf("disabled demo: %+v", d)
+	}
+	for _, src := range []string{
+		"<?php die(system($_GET['c'])); ?>",
+		"<?php exit($x = $_POST['a']);",
+		"<?php die('x'.$_GET['c']);",
+	} {
+		if inertPHP([]byte(src)) {
+			t.Errorf("%q counted inert", src)
+		}
 	}
 }

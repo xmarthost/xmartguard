@@ -165,6 +165,9 @@ func hasExt(list []string, ext string) bool {
 func IsELF(head []byte) bool { return len(head) >= 4 && string(head[:4]) == "\x7fELF" }
 
 // extOf returns the lowercase extension; ".htaccess" is treated as its own ext.
+// reLogArchive: cPanel's monthly access-log archives (lowercased name).
+var reLogArchive = regexp.MustCompile(`(?:-ssl_log|-bytes_log|_log)?-(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)-\d{4}\.(?:gz|bz2|zst)$`)
+
 func extOf(name string) string {
 	base := strings.ToLower(name)
 	if base == ".htaccess" {
@@ -179,6 +182,12 @@ func extOf(name string) string {
 	// log per domain, ~/logs/example_com.php.error.log (689 live logs were
 	// quarantined as planted PHP on business500 and business600, 2026-11-01).
 	if ext == ".log" {
+		return ext
+	}
+	// Nor its monthly archive of a domain's access log, named after the
+	// domain: ~/logs/attest.example.edu.pk.verify.php.code300.info-ssl_log-Nov-2026.gz
+	// (business600, 2026-11-14: a domain with ".php." in its name).
+	if reLogArchive.MatchString(base) {
 		return ext
 	}
 	// A PHP file renamed for backup (fix.php.backup.20260318120936,
