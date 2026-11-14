@@ -797,18 +797,19 @@ var ScheduleFrom, ScheduleTo = 2, 5
 
 // Scheduler runs the daily and weekly scans of recently changed files.
 func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64, markRun func(kind string)) {
-	// New detection rules: the files they are about, now, gently (hints.go).
+	// New detection rules: the files they are about, gently (hints.go),
+	// only when the administrator turned the sweep on (RulesSweep), once
+	// per set of rules and not before HintDelay after the start.
 	hintKey, fullKey := "rules_hints:"+DetectionVersion, "rules_full:"+DetectionVersion
-	if lastRun(hintKey) == 0 {
+	started := time.Now()
+	var sweeping atomic.Bool
+	maybeSweep := func() {
+		if !s.Settings.Get().Scanner.Enabled || !s.Settings.Get().Scanner.RulesSweep || time.Since(started) < HintDelay ||
+			lastRun(hintKey) != 0 || !sweeping.CompareAndSwap(false, true) {
+			return
+		}
 		go func() {
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(HintDelay):
-			}
-			if !s.Settings.Get().Scanner.Enabled {
-				return
-			}
+			defer sweeping.Store(false)
 			checked, found := s.HintSweep(ctx)
 			if ctx.Err() == nil {
 				markRun(hintKey)
@@ -816,9 +817,18 @@ func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64
 			s.Log.Info("files the new detection rules are about checked", "rules", DetectionVersion, "files", checked, "found", found)
 		}()
 	}
+	go func() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(HintDelay):
+			maybeSweep()
+		}
+	}()
 	t := time.NewTicker(15 * time.Minute)
 	defer t.Stop()
 	for {
+		maybeSweep()
 		cfg := s.Settings.Get().Scanner
 		now := time.Now().In(ScheduleZone(cfg.ScheduleTZ))
 		// Run at night (02:00-05:00 in the schedule's time zone, whatever

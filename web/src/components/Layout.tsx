@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useMatch } from 'react-router-dom';
 import {
   BookOpen, BadgeCheck, ShieldOff, Award, ShieldQuestion, GraduationCap, Activity, BrainCircuit, Cable, Palette, ShieldHalf, Cpu, HeartPulse, ScanSearch as ScanSearchIcon, MailWarning, DatabaseZap, LayoutTemplate, Globe2, ShieldAlert, Bug, FileWarning, ListX, Radar, Flame, LayoutDashboard, Layers, LifeBuoy, CreditCard, Mail, Server as ServerIcon, Settings, ShieldCheck, ShieldBan, Users, ClipboardCheck,
+  Repeat,
 } from 'lucide-react';
 import { can, useAuth } from '../auth';
 import ModernLayout from './ModernLayout';
@@ -39,6 +40,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           children: [
             { to: `${base}/scanner`, label: 'Manual Scans', icon: <ScanSearchIcon /> },
             { to: `${base}/scanner-logs`, label: 'Scanner Logs', icon: <FileWarning /> },
+            { to: `${base}/reinfections`, label: 'Repeat Infections', icon: <Repeat /> },
             { to: `${base}/cms`, label: 'CMS Threats', icon: <LayoutTemplate /> },
             { to: `${base}/db-scanner`, label: 'DB Scanner', icon: <DatabaseZap /> },
           ],
@@ -71,6 +73,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         { label: 'Server List', icon: <ServerIcon />, to: '/servers', end: true },
         { label: 'All Servers', icon: <Users />, to: '/all-servers' },
         { label: 'Fleet Health', icon: <Activity />, to: '/fleet' },
+        { label: 'Repeat Infections', icon: <Repeat />, to: '/reinfections' },
         { label: 'Why blocked?', icon: <ShieldOff />, to: '/blocks' },
         {
           label: 'Web Protection',
@@ -102,6 +105,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         { label: 'Overview', icon: <LayoutDashboard />, to: '/', end: true },
         { label: 'Server List', icon: <ServerIcon />, to: '/servers', end: true },
         { label: 'Fleet Health', icon: <Activity />, to: '/fleet' },
+        { label: 'Repeat Infections', icon: <Repeat />, to: '/reinfections' },
         { label: 'Why blocked?', icon: <ShieldOff />, to: '/blocks' },
         { label: 'Mass Operations', icon: <Layers />, to: '/mass-operations' },
         { label: 'AI Connector', icon: <Cable />, to: '/ai-connector' },

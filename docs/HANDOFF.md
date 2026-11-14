@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.71** (see `VERSION`).
+- Current release: **0.24.72** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,26 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.72: Repeat Infections pages; new-rules sweep off by
+  default** (2026-11-14, owner's request). Agent `findings.reinfected`
+  (core/reinfected.go): per account over 7/30/90 days, quarantined files
+  written back (sum of `findings.repeats`, the file removed again each
+  time) and folders where at least 3 different infected files were
+  created more than an hour apart (one scan finding many files at once
+  does not count); restored/cleared/ignored findings and root/nobody are
+  left out; worst first (score = returns + new files), samples, folders,
+  and for the worst 20 the cron/process hints of the reinfection alert.
+  Server page Virus Scanner > Repeat Infections (/servers/:id/reinfections);
+  all servers page Repeat Infections (/reinfections, GET
+  /api/fleet/reinfections?days=, agents from 0.24.72, offline and older
+  servers listed apart) with filters: server, account, kind (written back
+  / new files again), amount, period. Scanner Logs opens with ?q=. The
+  rules sweep (HintSweep) now runs only with scanner.rules_sweep on
+  (Settings > Virus Scanner > Advanced > New-rules sweep, default off;
+  turned on it starts within 15 minutes, once per DetectionVersion); the
+  weekend full scan once per DetectionVersion is unchanged. Tests:
+  TestReinfectedAccounts, TestRulesSweepOnlyWhenTurnedOn, portal
+  fleet.test "repeat infections on all servers".
 - **Release 0.24.71: three false positives from the 2026-11-14 rules sweeps**
   (2026-11-14). Fleet review of every "rules" scan (17 servers): the
   findings were real except (1) PHP.Loader.IncludeNonPHP on the RealHomes

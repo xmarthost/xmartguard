@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -2612,5 +2613,44 @@ func TestFleetDisabledDemoIsInert(t *testing.T) {
 		if inertPHP([]byte(src)) {
 			t.Errorf("%q counted inert", src)
 		}
+	}
+}
+
+// Owner, 2026-11-14: the new-rules sweep ran once on every server; it no
+// longer starts after updates unless the administrator turns it on
+// (scanner.rules_sweep), and then without a restart.
+func TestRulesSweepOnlyWhenTurnedOn(t *testing.T) {
+	s := newScanner(t)
+	root := t.TempDir()
+	old, oldDelay := hintRoots, HintDelay
+	hintRoots = func() []string { return []string{root} }
+	HintDelay = 20 * time.Millisecond
+	t.Cleanup(func() { hintRoots, HintDelay = old, oldDelay })
+	var mu sync.Mutex
+	marked := map[string]int64{}
+	last := func(k string) int64 { mu.Lock(); defer mu.Unlock(); return marked[k] }
+	mark := func(k string) { mu.Lock(); defer mu.Unlock(); marked[k] = time.Now().Unix() }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go s.Scheduler(ctx, last, mark)
+	time.Sleep(300 * time.Millisecond)
+	var n int
+	s.DB.QueryRow(`SELECT count(*) FROM scans WHERE kind = 'rules'`).Scan(&n)
+	if n != 0 || last("rules_hints:"+DetectionVersion) != 0 {
+		t.Fatalf("sweep ran while off: %d", n)
+	}
+	cancel()
+	// Turned on: it runs (once).
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"rules_sweep":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	go s.Scheduler(ctx2, last, mark)
+	for i := 0; i < 200 && last("rules_hints:"+DetectionVersion) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if last("rules_hints:"+DetectionVersion) == 0 {
+		t.Fatal("sweep did not run when turned on")
 	}
 }

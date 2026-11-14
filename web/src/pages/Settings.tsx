@@ -18,6 +18,7 @@ interface ScannerS {
   binary_action: string;
   daily_scan: boolean;
   weekly_scan: boolean;
+  rules_sweep?: boolean;
   max_file_size_mb: number;
   whitelist_users: string[];
   whitelist_paths: string[];
@@ -456,7 +457,13 @@ function ScannerSection({ s, meta, admin, busy, onSave }: { s: ScannerS; meta: M
         <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-500">
           WordPress core files are checked and repaired from WordPress and CMS. Insecure symbolic links are only reported: delete one from Scanner Logs.
         </p>
-        <Advanced id="scanner" desc="Scan speed and time zone, the signature feeds one by one, YARA, file size, trim limit, file lists">
+        <Advanced id="scanner" desc="Scan speed and time zone, new-rules sweep, the signature feeds one by one, YARA, file size, trim limit, file lists">
+          <SettingRow
+            title="New-rules sweep"
+            desc="After an update with new detection rules, check once, at the lowest priority, the files those rules are about (names and places malware used). Off: new rules still reach files through realtime, the nightly and weekly scans and manual scans. On: starts within 15 minutes, once per set of new rules."
+          >
+            <Toggle on={!!s.rules_sweep} disabled={dis} onChange={(v) => onSave({ rules_sweep: v })} />
+          </SettingRow>
           <SettingRow
             title="Scan speed"
             desc="Scans run in their own process (xpguard-scan) at the lowest CPU and disk priority. Low: one core. Auto (recommended): up to a quarter of the cores while the server is quiet, one as soon as it gets busy. Fast: up to half."

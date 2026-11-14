@@ -54,3 +54,25 @@ describe('fleet health', () => {
     expect((await admin.req('POST', '/api/fleet/rollback', {})).status).toBe(400);
   });
 });
+
+describe('repeat infections on all servers', () => {
+  it('merges every server\'s accounts, worst first, and names the servers left out', async () => {
+    await h.pool.query("UPDATE servers SET agent_version = '0.24.72' WHERE id = $1", [ids[0]]);
+    const prev = h.hub.command;
+    h.hub.command = async (id: string, action: string, params?: unknown) => {
+      if (action === 'findings.reinfected') {
+        expect(params).toMatchObject({ days: 7 });
+        return { accounts: [{ owner: 'dropzone', score: 12, returns: 0, new_files: 12 }, { owner: 'wellfull', score: 1677, returns: 1677, new_files: 0 }] };
+      }
+      return prev(id, action, params);
+    };
+    const r = await admin.req('GET', '/api/fleet/reinfections?days=7');
+    h.hub.command = prev;
+    expect(r.status).toBe(200);
+    expect(r.body.accounts.map((a: { owner: string }) => a.owner)).toEqual(['wellfull', 'dropzone']);
+    expect(r.body.accounts[0]).toMatchObject({ server_id: ids[0], hostname: 'web-a' });
+    const states = Object.fromEntries(r.body.servers.map((s: { hostname: string; state: string }) => [s.hostname, s.state]));
+    expect(states).toEqual({ 'web-a': 'ok', 'web-b': 'old_agent' });
+    expect((await admin.req('GET', '/api/fleet/reinfections?days=0')).status).toBe(400);
+  });
+});

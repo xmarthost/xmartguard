@@ -409,8 +409,9 @@ export function ScannerLogs() {
   const scanId = Number(sp.get('scan') || 0);
   const [category, setCategory] = useState('');
   const [status, setStatus] = useState('');
-  const [q, setQ] = useState('');
-  const [query, setQuery] = useState('');
+  // ?q= opens the logs filtered (Repeat Infections links an account here).
+  const [q, setQ] = useState(() => sp.get('q') ?? '');
+  const [query, setQuery] = useState(() => sp.get('q') ?? '');
   const [offset, setOffset] = useState(0);
   const [sel, setSel] = useState<number[]>([]);
   const [detail, setDetail] = useState<Finding | null>(null);

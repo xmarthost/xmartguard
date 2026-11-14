@@ -15,6 +15,9 @@ import { serverAlerts } from './notifications.js';
  * fleet-wide settings rollback.
  */
 
+/** First agent with findings.reinfected. */
+export const REINFECTED_MIN_AGENT = '0.24.72';
+
 interface Metrics { cpu_percent?: number; load1?: number; cpu_cores?: number; mem_used?: number; mem_total?: number; disk_used?: number; disk_total?: number }
 
 export function fleetRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: AgentHub): void {
@@ -79,6 +82,42 @@ export function fleetRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub: 
         outdated: out.filter((x) => x.problems.some((p) => p.fix === 'update')).length,
         problems: out.filter((x) => x.problems.length).length,
       },
+    };
+  });
+
+  /**
+   * Accounts that keep getting malware back, on every server (each agent's
+   * findings.reinfected), the worst first. Servers that are offline or run
+   * an agent without the action are listed apart.
+   */
+  const Reinf = z.object({ days: z.coerce.number().int().min(1).max(365).default(30) });
+  app.get('/api/fleet/reinfections', { preHandler: requireRole('viewer') }, async (req, reply) => {
+    const q = Reinf.safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ error: 'invalid request' });
+    const { rows } = await pool.query<{ id: string; hostname: string; agent_version: string | null }>(
+      `SELECT id, hostname, agent_version FROM servers WHERE account_id = ANY($1::uuid[]) AND status = 'active' ORDER BY hostname`,
+      [await scopeAccounts(pool, req.user!.accountId)],
+    );
+    const per = await eachLimit(rows, 8, async (r) => {
+      const id = String(r.id);
+      if (!hub.isOnline(id)) return { id, hostname: r.hostname, state: 'offline' as const, accounts: [] as Record<string, unknown>[] };
+      if (versionLess(String(r.agent_version ?? '0').replace(/-.*$/, ''), REINFECTED_MIN_AGENT)) {
+        return { id, hostname: r.hostname, state: 'old_agent' as const, accounts: [] };
+      }
+      try {
+        const res = (await hub.command(id, 'findings.reinfected', { days: q.data.days }, 60_000)) as { accounts?: Record<string, unknown>[] };
+        return { id, hostname: r.hostname, state: 'ok' as const, accounts: Array.isArray(res?.accounts) ? res.accounts : [] };
+      } catch (err) {
+        return { id, hostname: r.hostname, state: 'error' as const, error: (err as Error).message.slice(0, 200), accounts: [] };
+      }
+    });
+    const accounts = per
+      .flatMap((p) => p.accounts.map((a): Record<string, unknown> => ({ ...(a as Record<string, unknown>), server_id: p.id, hostname: p.hostname })))
+      .sort((a, b) => Number(b.score ?? 0) - Number(a.score ?? 0));
+    return {
+      days: q.data.days,
+      accounts,
+      servers: per.map(({ accounts: list, ...p }) => ({ ...p, count: list.length })),
     };
   });
 

@@ -37,6 +37,13 @@ type Scanner struct {
 	BinaryAction     string `json:"binary_action"`
 	DailyScan        bool   `json:"daily_scan"`
 	WeeklyScan       bool   `json:"weekly_scan"`
+	// RulesSweep checks, once per set of new detection rules, the files
+	// those rules are about (scanner.HintSweep). Off by default (owner,
+	// 2026-11-14): the 2026-11-14 rules were swept once on every server;
+	// new rules reach files through realtime, the nightly and weekly
+	// scans and manual scans. Turned on, the sweep starts within 15
+	// minutes.
+	RulesSweep bool `json:"rules_sweep"`
 	// ScheduleTZ is the time zone of the nightly scans (daily after
 	// midnight, weekly after midnight on Sunday); "" is Asia/Karachi.
 	ScheduleTZ     string   `json:"schedule_tz"`

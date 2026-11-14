@@ -27,6 +27,8 @@ const FleetDomainReputation = lazy(() => import('./pages/DomainReputation'));
 const CaptchaPage = lazy(() => import('./pages/CaptchaPage'));
 const SecurityMonitor = lazy(() => import('./pages/SecurityMonitor'));
 const ServerAudit = lazy(() => import('./pages/ServerAudit'));
+const ServerReinfections = lazy(() => import('./pages/Reinfections').then((m) => ({ default: m.ServerReinfections })));
+const FleetReinfections = lazy(() => import('./pages/Reinfections').then((m) => ({ default: m.FleetReinfections })));
 const LearningCenter = lazy(() => import('./pages/LearningCenter'));
 const BlockLookup = lazy(() => import('./pages/BlockLookup'));
 const FleetHealth = lazy(() => import('./pages/FleetHealth'));
@@ -81,6 +83,7 @@ const PAGES = [
   () => import('./pages/CaptchaPage'),
   () => import('./pages/SecurityMonitor'),
   () => import('./pages/ServerAudit'),
+  () => import('./pages/Reinfections'),
   () => import('./pages/LearningCenter'),
   () => import('./pages/BlockLookup'),
   () => import('./pages/FleetHealth'),
@@ -119,6 +122,7 @@ export default function App() {
         <Route path="/unblock" element={<Suspense fallback={<PageLoader />}><Unblock /></Suspense>} />
         <Route path="/blocks" element={<Protected><BlockLookup /></Protected>} />
         <Route path="/fleet" element={<Protected><FleetHealth /></Protected>} />
+        <Route path="/reinfections" element={<Protected><FleetReinfections /></Protected>} />
         <Route path="/set-password" element={<SetPassword />} />
         <Route path="/subscription" element={<Protected><Subscription /></Protected>} />
         <Route path="/" element={<Protected><Overview /></Protected>} />
@@ -145,6 +149,7 @@ export default function App() {
         <Route path="/servers/:id/settings" element={<Protected><SettingsPage /></Protected>} />
         <Route path="/servers/:id/security-monitor" element={<Protected><SecurityMonitor /></Protected>} />
         <Route path="/servers/:id/server-audit" element={<Protected><ServerAudit /></Protected>} />
+        <Route path="/servers/:id/reinfections" element={<Protected><ServerReinfections /></Protected>} />
         <Route path="/servers/:id/:module" element={<Protected><ComingSoon title="Coming soon" milestone="an upcoming release" /></Protected>} />
         <Route path="/ipdb" element={<Protected platform><IPDBPage /></Protected>} />
         <Route path="/vuln-feed" element={<Protected platform><VulnFeedPage /></Protected>} />

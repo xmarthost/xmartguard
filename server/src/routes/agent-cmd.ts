@@ -17,6 +17,8 @@ export const ACTIONS: Record<string, { role: Role; mutates: boolean; timeoutMs?:
   'scan.report': { role: 'viewer', mutates: false },
   'scanner.paths': { role: 'viewer', mutates: false },
   'findings.list': { role: 'viewer', mutates: false },
+  // Accounts whose malware keeps coming back (reinfected.go).
+  'findings.reinfected': { role: 'viewer', mutates: false, timeoutMs: 60_000 },
   'settings.get': { role: 'viewer', mutates: false },
   'settings.apply_status': { role: 'viewer', mutates: false },
   'fw.list': { role: 'viewer', mutates: false },
