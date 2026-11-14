@@ -57,7 +57,8 @@ const (
 	reinfMinReturns  = 3           // a quarantined file written back 3 times
 	reinfMinNewFiles = 3           // 3 new infected files in one folder...
 	reinfMinSpan     = int64(3600) // ...created over more than an hour (not one scan's finds)
-	reinfMaxAccounts = 300
+	reinfMaxAccounts = 200
+	reinfMaxBytes    = 2 << 20 // the answer stays far below the portal's frame limit
 )
 
 type reinfRow struct {
@@ -117,10 +118,46 @@ func (a *Agent) reinfectedAccounts(days int, owner string, hints bool) ([]Reinfe
 			if i >= 20 || len(out[i].Samples) == 0 {
 				break
 			}
-			out[i].Hints = reinfectionHints(out[i].Owner, out[i].Samples[0].Path)
+			out[i].Hints = clip(reinfectionHints(out[i].Owner, out[i].Samples[0].Path), 4000)
 		}
 	}
+	// Never more than reinfMaxBytes: the least affected accounts go first.
+	for len(out) > 1 {
+		b, _ := json.Marshal(out)
+		if len(b) <= reinfMaxBytes {
+			break
+		}
+		out = out[:len(out)*3/4]
+	}
 	return out, nil
+}
+
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n] + "…"
+}
+
+// topSignatures keeps the n most frequent signatures.
+func topSignatures(m map[string]int, n int) map[string]int {
+	if len(m) <= n {
+		return m
+	}
+	type kv struct {
+		k string
+		v int
+	}
+	var l []kv
+	for k, v := range m {
+		l = append(l, kv{k, v})
+	}
+	sort.Slice(l, func(i, j int) bool { return l[i].v > l[j].v })
+	out := make(map[string]int, n)
+	for _, x := range l[:n] {
+		out[clip(x.k, 120)] = x.v
+	}
+	return out
 }
 
 // judgeReinfected sums one account's findings; ok when the account keeps
@@ -176,6 +213,10 @@ func judgeReinfected(owner string, list []reinfRow) (ReinfectedAccount, bool) {
 	if len(acc.Folders) > 10 {
 		acc.Folders = acc.Folders[:10]
 	}
+	for i := range acc.Folders {
+		acc.Folders[i].Dir = clip(acc.Folders[i].Dir, 400)
+	}
+	acc.Signatures = topSignatures(acc.Signatures, 8)
 	// Samples: the files that came back most, then the newest re-created.
 	cand := make([]reinfRow, 0, len(list))
 	for _, r := range list {
@@ -194,7 +235,7 @@ func judgeReinfected(owner string, list []reinfRow) (ReinfectedAccount, bool) {
 			continue
 		}
 		seen[r.id] = true
-		acc.Samples = append(acc.Samples, RegenSample{ID: r.id, Path: r.path, Signature: r.sig, Status: r.status, Repeats: r.repeats, At: r.updated})
+		acc.Samples = append(acc.Samples, RegenSample{ID: r.id, Path: clip(r.path, 400), Signature: clip(r.sig, 120), Status: r.status, Repeats: r.repeats, At: r.updated})
 	}
 	return acc, true
 }

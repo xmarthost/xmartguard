@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.74** (see `VERSION`).
+- Current release: **0.24.75** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,23 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.75: returns deleted, reviewed signatures never paused,
+  Repeat Infections size** (2026-11-14, owner). (1) The Repeat Infections
+  page failed with "result too large (17 MB)": cron jobs in the hints were
+  unbounded (a kit's crontab); now 20 lines of 300 chars, hints 4 KB,
+  paths 400, 8 signatures, 200 accounts, and the answer is cut to 2 MB.
+  (2) A file back at the same place with the same detection, also when
+  its content changed (a kit rewriting its .htaccess with another shell's
+  name), is a return: removed (a WordPress root .htaccess cleaned in
+  place), counted on the first finding, no new quarantined copy; one copy
+  stays in quarantine for restore. (3) The spike pause ("Signature paused:
+  it quarantined too many files at once") no longer applies to a
+  signature an administrator reviewed (bulk quarantine of it, or Unpause:
+  kv scanner.confirmed_signatures) nor to Htaccess.Hacked.PHPLock (the kit
+  writes into every folder); at start the files left waiting by such a
+  pause are quarantined where the virus action is quarantine
+  (`ReleasePaused`). Tests: TestReinfectionChangedCopySamePlace,
+  TestSpikeConfirmedNotPausedAgain.
 - **Release 0.24.74: daily + weekly scans back as they were** (2026-11-14,
   owner: "daily or weekly scan jo light scan hota hai wo wese he rehne do";
   only the new scheduled FULL scan was asked for). Default weekly_scan is

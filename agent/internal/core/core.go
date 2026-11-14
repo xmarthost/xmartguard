@@ -386,6 +386,9 @@ func (a *Agent) Start(ctx context.Context) {
 		if n := a.Scanner.RestoreSystemFiles(); n > 0 {
 			a.Log.Info("restored system files quarantined by older rules", "count", n)
 		}
+		if n := a.Scanner.ReleasePaused(); n > 0 {
+			a.Log.Info("quarantined files left waiting by a pause of a signature that is never paused now", "count", n)
+		}
 		if n := a.clearBlankAI(); n > 0 {
 			a.Log.Info("put back blank files an AI hash verdict had flagged", "count", n)
 		}
@@ -1362,7 +1365,8 @@ func (a *Agent) firewallHandlers(h map[string]client.Handler) {
 			return map[string]any{"total": total, "sample": sample}, err
 		}
 		r, err := a.Scanner.BulkApply(in.BulkFilter, a.restoreFinding)
-		if err == nil && in.Action == "quarantine" {
+		if err == nil && in.Action == "quarantine" && in.Signature != "" {
+			// Reviewed and confirmed: the signature quarantines from now on.
 			a.Scanner.Unpause(in.Signature)
 		}
 		return r, err

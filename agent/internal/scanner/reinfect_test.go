@@ -69,3 +69,26 @@ func TestRecentListsReturnsFirst(t *testing.T) {
 		t.Fatalf("default order changed: %+v", list)
 	}
 }
+
+// Owner, 2026-11-14: a kit rewrites its file at the same place with small
+// changes (another shell's name): with the same detection it is a return
+// too — removed, counted, no new quarantined copy.
+func TestReinfectionChangedCopySamePlace(t *testing.T) {
+	s := newScanner(t)
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"virus_action":"quarantine"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "public_html", "x.php")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	for i := 0; i < 4; i++ {
+		os.WriteFile(p, []byte(malicious["exec.php"]+"\n// copy "+string(rune('a'+i))), 0o644)
+		s.ScanFile(p)
+		if _, err := os.Stat(p); err == nil {
+			t.Fatalf("round %d: file still on disk", i)
+		}
+	}
+	list, n, _ := s.ListFindings(FindingFilter{Limit: 10})
+	if n != 1 || list[0].Repeats != 3 {
+		t.Fatalf("want one finding with 3 returns, got %d: %+v", n, list)
+	}
+}

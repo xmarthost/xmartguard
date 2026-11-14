@@ -2,9 +2,12 @@ package scanner
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/xmarthost/xmartguard/agent/internal/settings"
 	"github.com/xmarthost/xmartguard/agent/internal/store"
 )
 
@@ -26,6 +29,40 @@ var (
 const NotePaused = "Signature paused: it quarantined too many files at once. Review it, then unpause it or quarantine these files."
 
 const kvPaused = "scanner.paused_signatures"
+
+// kvConfirmed: signatures an administrator reviewed (quarantined their
+// waiting files in bulk, or unpaused them): never paused again here
+// (owner, 2026-11-14: the pause came back for the same .htaccess kit).
+const kvConfirmed = "scanner.confirmed_signatures"
+
+// neverPaused: kits that write into every folder of an account by design;
+// many files at once is what they do, not a sign of a wrong rule.
+var neverPaused = map[string]bool{"Htaccess.Hacked.PHPLock": true}
+
+// Confirm marks a signature as reviewed: its quarantines are never paused
+// on this server again.
+func (s *Scanner) Confirm(sig string) {
+	if sig == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := map[string]int64{}
+	_ = json.Unmarshal([]byte(store.GetKV(s.DB, kvConfirmed)), &m)
+	m[sig] = store.Now()
+	b, _ := json.Marshal(m)
+	_ = store.SetKV(s.DB, kvConfirmed, string(b))
+}
+
+func (s *Scanner) confirmed(sig string) bool {
+	if neverPaused[sig] {
+		return true
+	}
+	m := map[string]int64{}
+	_ = json.Unmarshal([]byte(store.GetKV(s.DB, kvConfirmed)), &m)
+	_, ok := m[sig]
+	return ok
+}
 
 type spikeCount struct {
 	start  int64
@@ -53,6 +90,9 @@ func (s *Scanner) Paused() []PausedSignature {
 	s.mu.Unlock()
 	out := make([]PausedSignature, 0, len(m))
 	for _, p := range m {
+		if s.confirmed(p.Signature) {
+			continue
+		}
 		_ = s.DB.QueryRow(`SELECT count(*) FROM findings WHERE signature = ? AND status = 'detected'`, p.Signature).Scan(&p.Files)
 		out = append(out, p)
 	}
@@ -63,6 +103,7 @@ func (s *Scanner) Paused() []PausedSignature {
 // Unpause lets a signature quarantine again (its waiting files stay
 // listed; quarantine them with a bulk action).
 func (s *Scanner) Unpause(sig string) {
+	s.Confirm(sig)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.pausedMap()
@@ -85,6 +126,9 @@ func (s *Scanner) spikeAllows(sig, owner string) (ok, paused bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.confirmed(sig) {
+		return true, false
+	}
 	m := s.pausedMap()
 	if _, on := m[sig]; on {
 		return false, false
@@ -114,4 +158,53 @@ func (s *Scanner) spikeAllows(sig, owner string) (ok, paused bool) {
 	b, _ := json.Marshal(m)
 	_ = store.SetKV(s.DB, kvPaused, string(b))
 	return false, true
+}
+
+// ReleasePaused quarantines what was left listed while a signature that is
+// never paused now (neverPaused, or confirmed by an administrator) was
+// paused, and drops those signatures from the paused list. Returns the
+// files quarantined.
+func (s *Scanner) ReleasePaused() int {
+	s.mu.Lock()
+	m := s.pausedMap()
+	for sig := range m {
+		if s.confirmed(sig) {
+			delete(m, sig)
+		}
+	}
+	b, _ := json.Marshal(m)
+	_ = store.SetKV(s.DB, kvPaused, string(b))
+	s.mu.Unlock()
+	rows, err := s.DB.Query(`SELECT id, path, signature, category, owner FROM findings WHERE status = 'detected' AND note = ?`, NotePaused)
+	if err != nil {
+		return 0
+	}
+	type item struct {
+		id                    int64
+		path, sig, cat, owner string
+	}
+	var list []item
+	for rows.Next() {
+		var it item
+		if rows.Scan(&it.id, &it.path, &it.sig, &it.cat, &it.owner) == nil {
+			list = append(list, it)
+		}
+	}
+	rows.Close()
+	n := 0
+	for _, it := range list {
+		// Only where the configured action is quarantine.
+		if !s.confirmed(it.sig) || s.actionFor(it.cat, it.owner) != settings.ActionQuarantine || s.Quarantine(it.id) != nil {
+			continue
+		}
+		_, _ = s.DB.Exec(`UPDATE findings SET note = '' WHERE id = ?`, it.id)
+		n++
+		// A site's own .htaccess goes back without the attack's lines.
+		if strings.HasPrefix(it.sig, "Htaccess.") && filepath.Base(it.path) == ".htaccess" && isWPRoot(filepath.Dir(it.path)) {
+			if err := s.CleanHackedHtaccess(it.id); err != nil {
+				s.Log.Warn("cleaning .htaccess failed", "path", it.path, "err", err)
+			}
+		}
+	}
+	return n
 }

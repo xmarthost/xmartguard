@@ -832,7 +832,11 @@ func (s *Scanner) Record(scanID int64, source, path string, info fs.FileInfo, d 
 	if f.SHA256 != "" {
 		var qid int64
 		var repeats int64
-		if err := s.DB.QueryRow(`SELECT id, repeats FROM findings WHERE path = ? AND sha256 = ? AND status = 'quarantined' ORDER BY id DESC LIMIT 1`, path, f.SHA256).Scan(&qid, &repeats); err == nil && s.actionFor(d.Category, f.Owner) == settings.ActionQuarantine {
+		// Also a changed copy with the same detection at the same place (a
+		// kit rewrites its .htaccess with another shell's name): one copy
+		// is in quarantine already, the others are removed, not kept
+		// (owner, 2026-11-14: space, and no "too many quarantined").
+		if err := s.DB.QueryRow(`SELECT id, repeats FROM findings WHERE path = ? AND (sha256 = ? OR signature = ?) AND status = 'quarantined' ORDER BY id DESC LIMIT 1`, path, f.SHA256, d.Signature).Scan(&qid, &repeats); err == nil && s.actionFor(d.Category, f.Owner) == settings.ActionQuarantine {
 			if sha256File(path) == f.SHA256 && removeReturned(path, d, info) == nil {
 				repeats++
 				_, _ = s.DB.Exec(`UPDATE findings SET repeats = ?, updated_at = ?, scan_id = CASE WHEN ? > 0 THEN ? ELSE scan_id END WHERE id = ?`, repeats, now, scanID, scanID, qid)

@@ -140,3 +140,60 @@ func TestSpikeOneAccountDoesNotPauseServer(t *testing.T) {
 		t.Fatalf("noisy account's extra files waiting: %d", waiting)
 	}
 }
+
+// Owner, 2026-11-14: a signature an administrator confirmed (bulk
+// quarantine or unpause) is not paused again, and the .htaccess lock kit
+// (it writes into every folder) is never paused.
+func TestSpikeConfirmedNotPausedAgain(t *testing.T) {
+	old := SpikeLimit
+	SpikeLimit = 2
+	t.Cleanup(func() { SpikeLimit = old })
+	s := newScanner(t)
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"virus_action":"quarantine"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !s.confirmed("Htaccess.Hacked.PHPLock") {
+		t.Fatal("PHPLock may be paused")
+	}
+	if ok, _ := s.spikeAllows("Sig.A", "u1"); !ok {
+		t.Fatal("first")
+	}
+	s.spikeAllows("Sig.A", "u2")
+	s.spikeAllows("Sig.A", "u3")
+	if ok, _ := s.spikeAllows("Sig.A", "u4"); ok {
+		t.Fatal("not paused")
+	}
+	s.Unpause("Sig.A") // the administrator reviewed it
+	for i := 0; i < 10; i++ {
+		if ok, _ := s.spikeAllows("Sig.A", fmt.Sprintf("v%d", i)); !ok {
+			t.Fatalf("confirmed signature paused again at %d", i)
+		}
+	}
+	// What waited while it was paused is quarantined at the next start.
+	dir := t.TempDir()
+	p := filepath.Join(dir, "site", "exec.php")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	os.WriteFile(p, []byte(malicious["exec.php"]), 0o644)
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"virus_action":"notify"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	s.ScanFile(p)
+	list, _, _ := s.ListFindings(FindingFilter{Limit: 5})
+	if len(list) != 1 {
+		t.Fatalf("%+v", list)
+	}
+	s.Confirm(list[0].Signature)
+	s.DB.Exec(`UPDATE findings SET note = ? WHERE id = ?`, NotePaused, list[0].ID)
+	if n := s.ReleasePaused(); n != 0 {
+		t.Fatalf("released %d while the action is notify", n)
+	}
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"virus_action":"quarantine"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	if n := s.ReleasePaused(); n != 1 {
+		t.Fatalf("released %d", n)
+	}
+	if _, err := os.Stat(p); err == nil {
+		t.Fatal("file not quarantined")
+	}
+}

@@ -94,7 +94,18 @@ func reinfectionHints(owner, path string) string {
 			}
 		}
 		if len(lines) > 0 {
-			b.WriteString("Cron jobs of " + owner + ":\n" + strings.Join(lines, "\n") + "\n")
+			// A kit can write thousands of cron lines: the first ones tell.
+			more := ""
+			if len(lines) > 20 {
+				more = fmt.Sprintf("\n  … and %d more", len(lines)-20)
+				lines = lines[:20]
+			}
+			for i, l := range lines {
+				if len(l) > 300 {
+					lines[i] = l[:300] + "…"
+				}
+			}
+			b.WriteString("Cron jobs of " + owner + ":\n" + strings.Join(lines, "\n") + more + "\n")
 		}
 	}
 	if strings.Contains(path, "/wp-content/") {
