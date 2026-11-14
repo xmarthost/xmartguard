@@ -477,8 +477,8 @@ function ScannerSection({ s, meta, admin, busy, onSave }: { s: ScannerS; meta: M
             value={s.daily_scan && s.weekly_scan ? 'both' : s.daily_scan ? 'daily' : s.weekly_scan ? 'weekly' : 'off'}
             onChange={(e) => onSave({ daily_scan: e.target.value === 'daily' || e.target.value === 'both', weekly_scan: e.target.value === 'weekly' || e.target.value === 'both' })}
           >
-            <option value="daily">Daily (recommended)</option>
-            <option value="both">Daily + weekly</option>
+            <option value="both">Daily + weekly (recommended)</option>
+            <option value="daily">Daily</option>
             <option value="weekly">Weekly</option>
             <option value="off">Off (realtime and manual scans only)</option>
           </select>

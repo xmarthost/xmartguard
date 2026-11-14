@@ -57,8 +57,10 @@ type Scanner struct {
 	// administrator chooses, every week or every month. Off by default
 	// (owner, 2026-11-14).
 	FullSchedule ScanSchedule `json:"full_schedule"`
-	// ScheduleVersion 1: the weekly scan was turned off once on every
-	// server when the chosen full-scan schedule came (owner, 2026-11-14).
+	// ScheduleVersion 1 (0.24.73) turned the weekly scan off; the owner
+	// wanted only the new full-scan schedule, the daily + weekly scans of
+	// changed files stay as they were. Version 2 (0.24.74) turns it back on
+	// where version 1 turned it off.
 	ScheduleVersion int `json:"schedule_version"`
 	// ScheduleTZ is the time zone of the nightly scans (daily after
 	// midnight, weekly after midnight on Sunday); "" is Asia/Karachi.
@@ -600,7 +602,7 @@ func Defaults() Settings {
 		Scanner: Scanner{
 			Enabled: true, Realtime: true,
 			VirusAction: ActionQuarantine, SuspiciousAction: ActionNotify, BinaryAction: ActionNotify,
-			DailyScan: true, WeeklyScan: false, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
+			DailyScan: true, WeeklyScan: true, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
 			FullSchedule:   ScanSchedule{Every: "weekly", Weekday: 6, MonthDay: 1, Time: "02:00"},
 			WhitelistUsers: []string{}, WhitelistPaths: []string{}, BlacklistNames: []string{},
 			DeleteSymlinks: false, AutoClean: false, Feeds: true, ClamAV: true, WPCoreRepair: true, Trim: false, TrimMaxPercent: 50, UserScans: true, YARA: true, DBWhitelist: []Exclusion{}, KeepDays: 60, QuarantineDays: 7, ScanSpeed: "auto",
@@ -894,9 +896,11 @@ func normalize(s *Settings) {
 	if s.Scanner.TrimMaxPercent <= 0 {
 		s.Scanner.TrimMaxPercent = 50
 	}
-	if s.Scanner.ScheduleVersion < 1 {
-		s.Scanner.WeeklyScan = false
-		s.Scanner.ScheduleVersion = 1
+	if s.Scanner.ScheduleVersion == 1 {
+		s.Scanner.WeeklyScan = true
+	}
+	if s.Scanner.ScheduleVersion < 2 {
+		s.Scanner.ScheduleVersion = 2
 	}
 	fs := &s.Scanner.FullSchedule
 	if fs.Every != "monthly" {
