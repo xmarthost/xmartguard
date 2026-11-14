@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -724,5 +725,76 @@ func TestSweepFindsBackdatedFile(t *testing.T) {
 	since := time.Now().Add(-time.Hour)
 	if !info.ModTime().Before(since) || changeTime(info).Before(since) {
 		t.Fatalf("mtime %v ctime %v", info.ModTime(), changeTime(info))
+	}
+}
+
+// Owner, 2026-11-14: every folder in realtime. With the whole filesystem
+// watched (fanotify), a file written or moved into a folder far beyond the
+// inotify limit is caught at once, without the sweep; skipped folders stay
+// skipped.
+func TestRealtimeWholeFilesystem(t *testing.T) {
+	s := newScanner(t)
+	if _, err := s.Settings.Patch([]byte(`{"scanner":{"realtime":true}}`)); err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(t.TempDir(), "acct")
+	deep := filepath.Join(home, "public_html", "wp-content", "plugins", "a", "b", "c")
+	os.MkdirAll(deep, 0o755)
+	os.MkdirAll(filepath.Join(home, "public_html", "node_modules", "x"), 0o755)
+	outside := t.TempDir()
+	oldMax, oldSweep := MaxWatches, SweepEvery
+	MaxWatches, SweepEvery = 2, time.Hour
+	defer func() { MaxWatches, SweepEvery = oldMax, oldSweep }()
+	rt := &Realtime{S: s, Roots: func() []string { return []string{home} }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go rt.session(ctx)
+	for i := 0; i < 100 && !rt.fanActive(); i++ {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !rt.fanActive() {
+		t.Skip("fanotify with names unavailable here")
+	}
+	time.Sleep(300 * time.Millisecond)
+	count := func() int { _, n, _ := s.ListFindings(FindingFilter{Limit: 10}); return n }
+	wait := func(want int, what string) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			if count() >= want {
+				return
+			}
+		}
+		t.Fatalf("%s: %d findings, want %d", what, count(), want)
+	}
+	// Written by another process (the agent's own writes are ignored).
+	put := func(src, dst string) {
+		t.Helper()
+		if out, err := exec.Command("cp", src, dst).CombinedOutput(); err != nil {
+			t.Fatalf("cp: %v %s", err, out)
+		}
+	}
+	a := filepath.Join(outside, "a.php")
+	os.WriteFile(a, []byte(malicious["exec.php"]), 0o644)
+	put(a, filepath.Join(deep, "w.php"))
+	wait(1, "written deep")
+	b := filepath.Join(outside, "m.php")
+	os.WriteFile(b, []byte(malicious["eval.php"]), 0o644)
+	staged := filepath.Join(home, "public_html", ".m.tmp")
+	put(b, staged)
+	time.Sleep(200 * time.Millisecond)
+	if out, err := exec.Command("mv", staged, filepath.Join(deep, "m.php")).CombinedOutput(); err != nil {
+		t.Fatalf("mv: %v %s", err, out)
+	}
+	wait(2, "moved in")
+	// A skipped folder (node_modules) is not scanned in realtime.
+	c := filepath.Join(outside, "n.php")
+	os.WriteFile(c, []byte(malicious["exec.php"]+"\n// n"), 0o644)
+	put(c, filepath.Join(home, "public_html", "node_modules", "x", "n.php"))
+	time.Sleep(time.Second)
+	if n := count(); n != 2 {
+		t.Fatalf("skipped folder scanned: %d findings", n)
+	}
+	if st := rt.Stats(); !st.Fanotify || st.FanEvents == 0 || st.Unwatched != 0 {
+		t.Fatalf("stats %+v", st)
 	}
 }

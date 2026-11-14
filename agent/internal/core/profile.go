@@ -58,6 +58,7 @@ type Activity struct {
 	Watches      int     `json:"realtime_watches"`
 	Unwatched    int     `json:"realtime_unwatched_folders"`
 	LastSweepSec float64 `json:"realtime_last_sweep_seconds"`
+	Fanotify     bool    `json:"realtime_whole_filesystem"`
 	ScanRunning  bool    `json:"scan_running"`
 }
 
@@ -132,7 +133,7 @@ func (a *Agent) cpuProfile(ctx context.Context, d time.Duration) (*ProfileReport
 	rep.Activity = Activity{
 		WAFLines: per(waf1 - waf0), RTEvents: per(rt1.Events - rt0.Events),
 		RTScanned: per(rt1.Scanned - rt0.Scanned), RTSwept: per(rt1.Swept - rt0.Swept),
-		Watches: rt1.Watches, Unwatched: rt1.Unwatched, LastSweepSec: rt1.SweepSecs,
+		Watches: rt1.Watches, Unwatched: rt1.Unwatched, LastSweepSec: rt1.SweepSecs, Fanotify: rt1.Fanotify,
 		ScanRunning: len(kids1) > 0,
 	}
 	rep.Memory = memoryReport()

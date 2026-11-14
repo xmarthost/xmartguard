@@ -61,6 +61,7 @@ interface ScannerS {
   daily_scan: boolean;
   weekly_scan: boolean;
   rules_sweep?: boolean;
+  realtime_whole_fs?: boolean;
   full_schedule?: FullSchedule;
   max_file_size_mb: number;
   whitelist_users: string[];
@@ -516,6 +517,13 @@ function ScannerSection({ s, meta, admin, busy, onSave }: { s: ScannerS; meta: M
           WordPress core files are checked and repaired from WordPress and CMS. Insecure symbolic links are only reported: delete one from Scanner Logs.
         </p>
         <Advanced id="scanner" desc="Scan speed and time zone, new-rules sweep, the signature feeds one by one, YARA, file size, trim limit, file lists">
+          <SettingRow
+            title="Realtime: whole filesystem"
+            desc="Watch every folder at once (kernel 5.9+, CloudLinux 9): no folder limit, writes from CageFS included. Off: one watch per folder up to the memory-based limit, with an hourly sweep beyond it. Older kernels always use per-folder watches."
+            recommended
+          >
+            <Toggle on={s.realtime_whole_fs !== false} disabled={dis} onChange={(v) => onSave({ realtime_whole_fs: v })} />
+          </SettingRow>
           <SettingRow
             title="New-rules sweep"
             desc="After an update with new detection rules, check once, at the lowest priority, the files those rules are about (names and places malware used). Off: new rules still reach files through realtime, the nightly and weekly scans and manual scans. On: starts within 15 minutes, once per set of new rules."

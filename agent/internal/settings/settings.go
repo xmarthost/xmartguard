@@ -53,6 +53,10 @@ type Scanner struct {
 	// scans and manual scans. Turned on, the sweep starts within 15
 	// minutes.
 	RulesSweep bool `json:"rules_sweep"`
+	// RealtimeWholeFS watches whole filesystems in realtime (fanotify,
+	// kernel 5.9+): every folder, any number of them. On by default; off
+	// keeps inotify watches and the sweep alone.
+	RealtimeWholeFS bool `json:"realtime_whole_fs"`
 	// FullSchedule is a full scan of every account on a day and time the
 	// administrator chooses, every week or every month. Off by default
 	// (owner, 2026-11-14).
@@ -602,7 +606,7 @@ func Defaults() Settings {
 		Scanner: Scanner{
 			Enabled: true, Realtime: true,
 			VirusAction: ActionQuarantine, SuspiciousAction: ActionNotify, BinaryAction: ActionNotify,
-			DailyScan: true, WeeklyScan: true, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
+			DailyScan: true, WeeklyScan: true, RealtimeWholeFS: true, ScheduleTZ: "Asia/Karachi", MaxFileSizeMB: 10,
 			FullSchedule:   ScanSchedule{Every: "weekly", Weekday: 6, MonthDay: 1, Time: "02:00"},
 			WhitelistUsers: []string{}, WhitelistPaths: []string{}, BlacklistNames: []string{},
 			DeleteSymlinks: false, AutoClean: false, Feeds: true, ClamAV: true, WPCoreRepair: true, Trim: false, TrimMaxPercent: 50, UserScans: true, YARA: true, DBWhitelist: []Exclusion{}, KeepDays: 60, QuarantineDays: 7, ScanSpeed: "auto",

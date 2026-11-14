@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.76** (see `VERSION`).
+- Current release: **0.24.77** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,27 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.77: realtime watches whole filesystems (fanotify)**
+  (2026-11-14, owner: every folder in realtime). After 0.24.76 the three
+  128 GB servers (websoul, superfast, server100) stopped at ~5.25 million
+  inotify watches with 3.7-6.4 lakh folder trees still left to the sweep.
+  Research: Imunify360 (fanotify, inotify fallback; CloudLinux File Change
+  API) and ClamAV on-access (OnAccessMountPath: fanotify, no watch limit)
+  watch whole filesystems; cPGuard, CXS and maldet use inotify and only
+  raise max_user_watches. Now `scanner/fanotify.go`: fanotify_init with
+  FAN_REPORT_DFID_NAME (kernel 5.9+: CloudLinux 9's 5.14), one
+  FAN_MARK_FILESYSTEM per filesystem holding a root, events FAN_CLOSE_WRITE
+  | FAN_MOVED_TO | FAN_CREATE | FAN_ONDIR; the folder is resolved from its
+  file handle through our own open folder on that filesystem
+  (open_by_handle_at + /proc/self/fd), so writes from CageFS namespaces
+  are seen at their real path; folder decisions cached a minute (inside a
+  root, no skipped folder on the way: the inotify rules); the agent's own
+  pid ignored; FAN_Q_OVERFLOW -> catch-up. While it covers every root the
+  inotify limit is FanInotifyCap (1,000,000) and covered folders are never
+  left to the sweep. Where it is unavailable (CloudLinux 8, 4.18) inotify +
+  sweep as before. Setting scanner.realtime_whole_fs (default on; switching
+  restarts the realtime session); profile shows
+  realtime_whole_filesystem. Test: TestRealtimeWholeFilesystem.
 - **Release 0.24.76: realtime watches follow the RAM; sweep at least
   hourly** (2026-11-14, owner). Six servers (websoul, superfast, server100,
   business600, server1, business800) sat at 1,000,000 watches with

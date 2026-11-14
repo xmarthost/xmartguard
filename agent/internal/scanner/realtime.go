@@ -131,6 +131,10 @@ type Realtime struct {
 	scanned   atomic.Int64
 	overflow  atomic.Int64
 	events    atomic.Int64
+	// fan watches whole filesystems (fanotify.go); nil where unavailable.
+	fan       *fanWatch
+	fanEvents atomic.Int64
+	wholeFS   atomic.Bool  // the setting this session started with
 	swept     atomic.Int64 // files looked at by sweeps
 	sweepTook atomic.Int64 // nanoseconds the last sweep took
 	active    atomic.Bool
@@ -219,6 +223,8 @@ type RealtimeStats struct {
 	SweepSecs float64 `json:"last_sweep_seconds"`
 	Overflows int64   `json:"queue_overflows"`
 	LogsSkip  int64   `json:"log_writes_skipped"`
+	Fanotify  bool    `json:"fanotify"`
+	FanEvents int64   `json:"fanotify_events"`
 }
 
 // Stats returns the counters (totals since start).
@@ -228,7 +234,15 @@ func (r *Realtime) Stats() RealtimeStats {
 		Events: r.events.Load(), Scanned: r.scanned.Load(), Swept: r.swept.Load(),
 		SweepSecs: float64(r.sweepTook.Load()/1e7) / 100,
 		Overflows: r.overflow.Load(), LogsSkip: r.skippedLog.Load(),
+		Fanotify: r.fanActive(), FanEvents: r.fanEvents.Load(),
 	}
+}
+
+// fanActive reports whole-filesystem watching.
+func (r *Realtime) fanActive() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.fan != nil
 }
 
 // ensureLimits raises the inotify limits (runtime only) when too low.
@@ -280,6 +294,7 @@ func (r *Realtime) addNewRoots() {
 		_, known := r.byPath[root]
 		r.mu.Unlock()
 		if !known {
+			r.fan.addRoot(root)
 			// A new account's websites get their own low-speed "new" scan
 			// (see WatchNewSites); here only its folders are watched, so a
 			// migration of many accounts does not queue every file at once.
@@ -320,13 +335,40 @@ func (r *Realtime) session(ctx context.Context) {
 	r.lastErr.Store("")
 	r.active.Store(true)
 	sctx, stop := context.WithCancel(ctx)
+	// Whole filesystems at once where the kernel can (every folder, any
+	// number of them); inotify then keeps only a smaller second net.
+	roots := r.roots()
+	if !r.wholeFS.Load() {
+		// turned off in the settings: inotify and the sweep alone
+	} else if fan := startFanotify(r, roots); fan != nil {
+		r.mu.Lock()
+		r.fan = fan
+		if fan.coversAll(roots) {
+			r.limit = min(r.limit, FanInotifyCap)
+		}
+		r.mu.Unlock()
+		r.S.Log.Info("whole-filesystem realtime active", "filesystems", len(fan.devs))
+		done := make(chan struct{})
+		go func() {
+			fan.run(sctx)
+			close(done)
+		}()
+		defer func() {
+			stop()
+			<-done // closed only once the reader has stopped
+			r.mu.Lock()
+			r.fan = nil
+			r.mu.Unlock()
+			fan.close()
+		}()
+	}
 	r.setting.Store(true)
 	go func() {
 		defer r.setting.Store(false)
 		// Walking millions of folders after a restart: lowest priority.
 		lowPriorityThread()
 		start := time.Now()
-		r.addLevelsCtx(sctx, r.roots())
+		r.addLevelsCtx(sctx, roots)
 		if sctx.Err() == nil {
 			r.S.Log.Info("realtime scanning active", "watches", r.Watches(), "swept_folders", r.Unwatched(), "setup", time.Since(start).Round(time.Second).String())
 		}
@@ -349,6 +391,7 @@ func (r *Realtime) init(roots []string) error {
 	r.mu.Lock()
 	r.fd, r.dirs, r.byPath, r.pending, r.watches, r.homes = fd, map[int]string{}, map[string]int{}, map[string]time.Time{}, 0, homes
 	r.limit, r.unwatched, r.lastSweep = maxWatches(), map[string]bool{}, time.Now()
+	r.wholeFS.Store(r.S.Settings.Get().Scanner.RealtimeWholeFS)
 	r.work = make(chan string, 20000)
 	r.trees = make(chan string, 4096)
 	r.mu.Unlock()
@@ -401,10 +444,17 @@ func (r *Realtime) addLevelsCtx(ctx context.Context, roots []string) {
 // leave hands folders to the periodic sweep.
 func (r *Realtime) leave(dirs ...string) {
 	r.mu.Lock()
-	for _, d := range dirs {
-		r.unwatched[d] = true
-	}
+	fan := r.fan
 	r.mu.Unlock()
+	for _, d := range dirs {
+		// A folder on a filesystem watched whole needs no sweep.
+		if fan.covers(d) {
+			continue
+		}
+		r.mu.Lock()
+		r.unwatched[d] = true
+		r.mu.Unlock()
+	}
 }
 
 // sweep scans files changed since the last sweep in the folders beyond the
@@ -525,7 +575,8 @@ func (r *Realtime) loop(ctx context.Context) {
 		select {
 		case <-refresh.C:
 			cfg := r.S.Settings.Get().Scanner
-			if !cfg.Enabled || !cfg.Realtime {
+			// Off, or whole-filesystem watching switched: a new session.
+			if !cfg.Enabled || !cfg.Realtime || cfg.RealtimeWholeFS != r.wholeFS.Load() {
 				return
 			}
 			r.addNewRoots()
