@@ -681,3 +681,48 @@ func TestRecheckSharesScanVerdict(t *testing.T) {
 		}
 	}
 }
+
+// Owner, 2026-11-14: the watch limit follows the RAM (about 5% of it with
+// the agent's share; 64 GB about 2.7 million, more on bigger servers),
+// keeps a busy server's free memory, and the folders beyond it are swept
+// at least every hour.
+func TestWatchBudgetAndSweepGap(t *testing.T) {
+	const gb = 1024 * 1024 // kB
+	for _, c := range []struct{ total, avail, min, max int }{
+		{64 * gb, 40 * gb, 2_600_000, 2_700_000},
+		{128 * gb, 80 * gb, 5_300_000, 5_400_000},
+		{28 * gb, 20 * gb, 1_100_000, 1_200_000},
+		{4 * gb, 3 * gb, 500_000, 500_000},          // the floor
+		{1024 * gb, 900 * gb, 8_000_000, 8_000_000}, // the ceiling
+		{64 * gb, 6 * gb, 1_200_000, 1_300_000},     // busy: a quarter of the free memory
+		{0, 0, 500_000, 500_000},                    // unknown
+	} {
+		if n := watchBudgetFor(c.total, c.avail); n < c.min || n > c.max {
+			t.Errorf("total %d GB, free %d GB: %d", c.total/gb, c.avail/gb, n)
+		}
+	}
+	rt := &Realtime{}
+	rt.lastSweep = time.Now().Add(-61 * time.Minute)
+	rt.sweepTook.Store(int64(1000 * time.Second)) // 20x = 5.5 hours before
+	if !rt.sweepDue() {
+		t.Error("a sweep of 1,000 s waits more than an hour")
+	}
+	rt.lastSweep = time.Now().Add(-30 * time.Minute)
+	if rt.sweepDue() {
+		t.Error("sweep due after 30 minutes")
+	}
+}
+
+// A file whose shown date was set back is found by the sweep (by its
+// change time).
+func TestSweepFindsBackdatedFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.php")
+	os.WriteFile(p, []byte("<?php echo 1;"), 0o644)
+	old := time.Now().Add(-400 * 24 * time.Hour)
+	os.Chtimes(p, old, old)
+	info, _ := os.Stat(p)
+	since := time.Now().Add(-time.Hour)
+	if !info.ModTime().Before(since) || changeTime(info).Before(since) {
+		t.Fatalf("mtime %v ctime %v", info.ModTime(), changeTime(info))
+	}
+}

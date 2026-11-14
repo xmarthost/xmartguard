@@ -10,16 +10,16 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
-// MaxWatches caps inotify watches so huge servers stay responsive; 0 sizes
-// it from the server's memory (about 1 KB of kernel memory per watch, at
-// most 2% of RAM, between 500,000 and 1,000,000) and from the kernel's
-// max_user_watches when that could not be raised.
+// MaxWatches caps inotify watches; 0 sizes it from the server's memory
+// (watchBudget) and from the kernel's max_user_watches when that could not
+// be raised.
 var MaxWatches = 0
 
 // WatchReserve watches are kept free at start for folders made later (new
@@ -30,20 +30,61 @@ var WatchReserve = -1
 // new files, so no folder is left unprotected on very large servers.
 var SweepEvery = 5 * time.Minute
 
+// SweepMaxGap: however long a sweep takes, the next one starts at most
+// this long after (owner, 2026-11-14: sweeps of 800-1,000 s were spaced
+// 20 times as long, 4.5-5.8 hours, on the biggest servers).
+var SweepMaxGap = time.Hour
+
+// watchBudget is how many watches the server's memory allows (owner,
+// 2026-11-14: the 1,000,000 cap left 4-9 lakh folders of the biggest
+// servers to the sweep). A watch costs about 1 KB of kernel memory (never
+// swapped) and 0.25 KB of the agent's: at most 5% of the RAM (4% of it in
+// watches: 64 GB about 2.7 million, 128 GB about 5.4 million), and at most
+// a quarter of the memory free at start (a busy server keeps its room);
+// never under 500,000, at most 8 million.
+func watchBudget() int { return watchBudgetFor(memInfoKB()) }
+
+// watchBudgetFor is watchBudget for MemTotal and MemAvailable in kB.
+func watchBudgetFor(total, avail int) int {
+	n := 500000
+	if total > 0 {
+		n = max(n, min(total*4/100, 8000000))
+	}
+	if avail > 0 {
+		n = max(500000, min(n, avail/5))
+	}
+	return n
+}
+
+// memInfoKB reads MemTotal and MemAvailable (kB).
+func memInfoKB() (total, avail int) {
+	raw, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return 0, 0
+	}
+	for _, l := range strings.Split(string(raw), "\n") {
+		f := strings.Fields(l)
+		if len(f) < 2 {
+			continue
+		}
+		switch f[0] {
+		case "MemTotal:":
+			total, _ = strconv.Atoi(f[1])
+		case "MemAvailable:":
+			avail, _ = strconv.Atoi(f[1])
+		}
+	}
+	return total, avail
+}
+
 func maxWatches() int {
 	if MaxWatches > 0 {
 		return MaxWatches
 	}
-	n := 500000
-	if raw, err := os.ReadFile("/proc/meminfo"); err == nil {
-		for _, l := range strings.Split(string(raw), "\n") {
-			if f := strings.Fields(l); len(f) >= 2 && f[0] == "MemTotal:" {
-				kb, _ := strconv.Atoi(f[1])
-				n = max(n, min(kb*2/100, 1000000)) // kB / 1 KB per watch
-			}
-		}
-	}
-	// Other programs (cPanel, LiteSpeed, backups) use watches too.
+	n := watchBudget()
+	// Other programs (cPanel, LiteSpeed, backups) use watches too: the
+	// kernel's limit is raised to the budget plus room (ensureLimits); if
+	// that was refused, the agent keeps below it.
 	if raw, err := os.ReadFile("/proc/sys/fs/inotify/max_user_watches"); err == nil {
 		if k, _ := strconv.Atoi(strings.TrimSpace(string(raw))); k > 0 {
 			n = min(n, max(k-50000, k/2))
@@ -193,7 +234,9 @@ func (r *Realtime) Stats() RealtimeStats {
 // ensureLimits raises the inotify limits (runtime only) when too low.
 func ensureLimits() {
 	for p, want := range map[string]int{
-		"/proc/sys/fs/inotify/max_user_watches":  MaxWatches + 100000,
+		// The budget plus room for other programs (MaxWatches was 0 by
+		// default, so this asked for 100,000 and never raised anything).
+		"/proc/sys/fs/inotify/max_user_watches":  max(MaxWatches, watchBudget()) + 200000,
 		"/proc/sys/fs/inotify/max_queued_events": 1 << 20,
 	} {
 		raw, err := os.ReadFile(p)
@@ -403,7 +446,10 @@ func (r *Realtime) sweep() {
 				}
 				return nil
 			}
-			if info, err := d.Info(); err == nil && (info.Mode().IsRegular() || info.Mode()&fs.ModeSymlink != 0) && !info.ModTime().Before(since.Add(-time.Minute)) {
+			// New or changed since the last sweep: by the date it shows, or
+			// by its change time (malware sets the shown date back).
+			if info, err := d.Info(); err == nil && (info.Mode().IsRegular() || info.Mode()&fs.ModeSymlink != 0) &&
+				(!info.ModTime().Before(since.Add(-time.Minute)) || !changeTime(info).Before(since.Add(-time.Minute))) {
 				r.queue(path)
 			}
 			return nil
@@ -511,7 +557,7 @@ func (r *Realtime) sweepDue() bool {
 	r.mu.Lock()
 	last := r.lastSweep
 	r.mu.Unlock()
-	gap := max(SweepEvery, 20*time.Duration(r.sweepTook.Load()))
+	gap := max(SweepEvery, min(20*time.Duration(r.sweepTook.Load()), SweepMaxGap))
 	return time.Since(last) >= gap-time.Second
 }
 
@@ -861,4 +907,12 @@ func (s *Scanner) Scheduler(ctx context.Context, lastRun func(kind string) int64
 		case <-t.C:
 		}
 	}
+}
+
+// changeTime is a file's inode change time (zero when unknown).
+func changeTime(info fs.FileInfo) time.Time {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return time.Unix(int64(st.Ctim.Sec), int64(st.Ctim.Nsec))
+	}
+	return time.Time{}
 }

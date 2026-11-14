@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.75** (see `VERSION`).
+- Current release: **0.24.76** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,22 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.76: realtime watches follow the RAM; sweep at least
+  hourly** (2026-11-14, owner). Six servers (websoul, superfast, server100,
+  business600, server1, business800) sat at 1,000,000 watches with
+  4.2-8.9 lakh folder trees left to the sweep, and the sweep (800-1,000 s
+  there) ran every 20 x its duration: 4.5-5.8 hours. Causes: maxWatches
+  capped at 1,000,000, and ensureLimits asked the kernel for
+  MaxWatches+100,000 with MaxWatches 0 by default, so max_user_watches was
+  never raised. Now `watchBudget`: 4% of MemTotal in watches (about 1 KB
+  kernel + 0.25 KB agent each = about 5% of RAM; 64 GB ~2.7 million,
+  128 GB ~5.4 million), at most a quarter of MemAvailable at start,
+  floor 500,000, ceiling 8,000,000; the kernel limit is raised to the
+  budget + 200,000 (runtime, at every start). Sweep: the next sweep at
+  most `SweepMaxGap` (1 hour) later, and a file is swept when its mtime
+  or its ctime is new (backdated malware). The agent service has no
+  memory limit. Tests: TestWatchBudgetAndSweepGap,
+  TestSweepFindsBackdatedFile.
 - **Release 0.24.75: returns deleted, reviewed signatures never paused,
   Repeat Infections size** (2026-11-14, owner). (1) The Repeat Infections
   page failed with "result too large (17 MB)": cron jobs in the hints were
