@@ -35,25 +35,31 @@ var SweepEvery = 5 * time.Minute
 // 20 times as long, 4.5-5.8 hours, on the biggest servers).
 var SweepMaxGap = time.Hour
 
-// watchBudget is how many watches the server's memory allows (owner,
-// 2026-11-14: the 1,000,000 cap left 4-9 lakh folders of the biggest
-// servers to the sweep). A watch costs about 1 KB of kernel memory (never
-// swapped) and 0.25 KB of the agent's: at most 5% of the RAM (4% of it in
-// watches: 64 GB about 2.7 million, 128 GB about 5.4 million), and at most
-// a quarter of the memory free at start (a busy server keeps its room);
-// never under 500,000, at most 8 million.
+// KernelWatches is the kernel's inotify limit the agent sets (cPGuard's
+// value: 1 crore). Realtime watches only the websites now (rtroots.go), so
+// the watches in use stay far below it.
+const KernelWatches = 10000000
+
+// watchBudget is how many inotify watches the agent may use (owner,
+// 2026-11-14: as cPGuard, up to the kernel's 1 crore, now that only
+// website folders are watched). A watch costs about 1 KB of kernel memory
+// (never swapped) and 0.25 KB of the agent's, so the watches never take
+// more than 40% of the memory free at start; never under 500,000.
 func watchBudget() int { return watchBudgetFor(memInfoKB()) }
 
 // watchBudgetFor is watchBudget for MemTotal and MemAvailable in kB.
 func watchBudgetFor(total, avail int) int {
-	n := 500000
-	if total > 0 {
-		n = max(n, min(total*4/100, 8000000))
+	if total <= 0 && avail <= 0 {
+		return 500000 // memory unknown: stay small
+	}
+	n := KernelWatches - 200000
+	if avail <= 0 && total > 0 {
+		avail = total / 2 // unknown free memory: assume half
 	}
 	if avail > 0 {
-		n = max(500000, min(n, avail/5))
+		n = min(n, avail*2/5)
 	}
-	return n
+	return max(500000, n)
 }
 
 // memInfoKB reads MemTotal and MemAvailable (kB).
@@ -99,10 +105,10 @@ var RealtimeWorkers = 4
 
 const watchMask = unix.IN_CLOSE_WRITE | unix.IN_MOVED_TO | unix.IN_CREATE | unix.IN_DELETE_SELF | unix.IN_ONLYDIR
 
-// Realtime watches every hosting account (the whole home directory, not
-// only public_html: addon domains, uploads and extracted archives live
-// anywhere in it) plus /tmp, /var/tmp and /dev/shm, and scans files as soon
-// as they are written.
+// Realtime watches the websites (every document root, the Node.js and
+// Python application folders) and /tmp, /var/tmp and /dev/shm (rtroots.go),
+// and scans files as soon as they are written. The scheduled and manual
+// scans cover whole home folders.
 type Realtime struct {
 	S *Scanner
 	// Roots overrides the watched directories (tests).
@@ -250,7 +256,7 @@ func ensureLimits() {
 	for p, want := range map[string]int{
 		// The budget plus room for other programs (MaxWatches was 0 by
 		// default, so this asked for 100,000 and never raised anything).
-		"/proc/sys/fs/inotify/max_user_watches":  max(MaxWatches, watchBudget()) + 200000,
+		"/proc/sys/fs/inotify/max_user_watches":  max(KernelWatches, MaxWatches+200000),
 		"/proc/sys/fs/inotify/max_queued_events": 1 << 20,
 	} {
 		raw, err := os.ReadFile(p)
@@ -268,7 +274,9 @@ func (r *Realtime) roots() []string {
 	if r.Roots != nil {
 		return r.Roots()
 	}
-	return FullRoots()
+	// The websites, their applications and the temporary folders, not
+	// whole home folders (rtroots.go).
+	return RealtimeRoots()
 }
 
 // RootsRefresh is how often new hosting accounts are looked for.

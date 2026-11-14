@@ -689,14 +689,16 @@ func TestRecheckSharesScanVerdict(t *testing.T) {
 // at least every hour.
 func TestWatchBudgetAndSweepGap(t *testing.T) {
 	const gb = 1024 * 1024 // kB
+	// As cPGuard: up to the kernel's 1 crore (minus room), never more than
+	// 40% of the free memory, never under 500,000.
 	for _, c := range []struct{ total, avail, min, max int }{
-		{64 * gb, 40 * gb, 2_600_000, 2_700_000},
-		{128 * gb, 80 * gb, 5_300_000, 5_400_000},
-		{28 * gb, 20 * gb, 1_100_000, 1_200_000},
-		{4 * gb, 3 * gb, 500_000, 500_000},          // the floor
-		{1024 * gb, 900 * gb, 8_000_000, 8_000_000}, // the ceiling
-		{64 * gb, 6 * gb, 1_200_000, 1_300_000},     // busy: a quarter of the free memory
-		{0, 0, 500_000, 500_000},                    // unknown
+		{64 * gb, 40 * gb, 9_800_000, 9_800_000},
+		{128 * gb, 80 * gb, 9_800_000, 9_800_000},
+		{28 * gb, 20 * gb, 8_300_000, 8_400_000},
+		{4 * gb, 3 * gb, 1_200_000, 1_300_000},
+		{64 * gb, 6 * gb, 2_500_000, 2_600_000}, // busy server
+		{8 * gb, 0, 1_600_000, 1_700_000},       // free memory unknown: half of it
+		{0, 0, 500_000, 500_000},                // memory unknown
 	} {
 		if n := watchBudgetFor(c.total, c.avail); n < c.min || n > c.max {
 			t.Errorf("total %d GB, free %d GB: %d", c.total/gb, c.avail/gb, n)

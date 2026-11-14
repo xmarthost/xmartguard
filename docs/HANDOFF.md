@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.77** (see `VERSION`).
+- Current release: **0.24.78** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,25 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.78: realtime watches the websites, as cPGuard** (2026-11-14,
+  owner). cPGuard's files (/home/user/cpguard-reference) show it watches
+  only document roots (watchlist.txt: 973 public_html and domain folders)
+  plus PHP/Node temporary folders, with fs.inotify.max_user_watches =
+  10000000. Fleet numbers: 94-99% of all detections are in website folders
+  (superfast 94% in wp-content of 305,619; websoul ~95% of 81,519;
+  business100 <1% clearly outside). `scanner/rtroots.go`:
+  RealtimeRoots = WebRoots (public_html + every cPanel userdata document
+  root, inside public_html or not) + AppRoots (PassengerAppRoot in a
+  document root's .htaccess: CloudLinux Node.js/Python selector; cPanel
+  userdata applications.json paths inside the home) + /tmp, /var/tmp,
+  /dev/shm; nested roots dropped; cached 3 minutes (new domains picked up
+  by addNewRoots). Both inotify (CloudLinux 8) and the fanotify filter
+  (CloudLinux 9) use them; scheduled and manual scans still cover whole
+  homes. inotify limit as cPGuard: kernel KernelWatches 1 crore (set at
+  every start), agent up to 98 lakh, never more than 40% of the free
+  memory, floor 500,000 (memory unknown: 500,000). /v on the portal host
+  stays 404 (since 0.24.66). Tests: TestRealtimeRootsWebsitesOnly,
+  TestWatchBudgetAndSweepGap.
 - **Release 0.24.77: realtime watches whole filesystems (fanotify)**
   (2026-11-14, owner: every folder in realtime). After 0.24.76 the three
   128 GB servers (websoul, superfast, server100) stopped at ~5.25 million

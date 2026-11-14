@@ -72,3 +72,49 @@ func TestDevShmIsScanned(t *testing.T) {
 		t.Fatalf("/dev/shm rejected: %v", err)
 	}
 }
+
+// Owner, 2026-11-14: realtime watches the websites as cPGuard does: every
+// document root (public_html, addon and subdomains inside it or not), the
+// Node.js / Python application folders and the temporary folders; not the
+// rest of a home folder.
+func TestRealtimeRootsWebsitesOnly(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home", "bob")
+	pub := filepath.Join(home, "public_html")
+	inside := filepath.Join(pub, "sub.example")     // subdomain inside public_html
+	outside := filepath.Join(home, "addon.example") // addon domain outside it
+	node := filepath.Join(home, "nodeapp")          // CloudLinux Node.js selector app
+	py := filepath.Join(home, "pyapp")              // cPanel Application Manager app
+	for _, d := range []string{inside, outside, node, py, filepath.Join(home, ".cache"), filepath.Join(home, "logs")} {
+		os.MkdirAll(d, 0o755)
+	}
+	os.WriteFile(filepath.Join(pub, ".htaccess"), []byte("# DO NOT REMOVE. CLOUDLINUX PASSENGER CONFIGURATION BEGIN\nPassengerAppRoot \""+node+"\"\nPassengerBaseURI \"/\"\n"), 0o644)
+	passwd := filepath.Join(dir, "passwd")
+	os.WriteFile(passwd, []byte("bob:x:1002:1002::"+home+":/bin/bash\n"), 0o644)
+	users := filepath.Join(dir, "cpusers")
+	os.MkdirAll(users, 0o755)
+	os.WriteFile(filepath.Join(users, "bob"), []byte("PLAN=default\n"), 0o644)
+	userdata := filepath.Join(dir, "userdata")
+	os.MkdirAll(filepath.Join(userdata, "bob"), 0o755)
+	os.WriteFile(filepath.Join(userdata, "bob", "addon.example"), []byte("documentroot: "+outside+"\n"), 0o644)
+	os.WriteFile(filepath.Join(userdata, "bob", "sub.example"), []byte("documentroot: "+inside+"\n"), 0o644)
+	os.WriteFile(filepath.Join(userdata, "bob", "applications.json"), []byte(`{"pyapp":{"path":"pyapp","domain":"bob.example"},"evil":{"path":"/etc"}}`), 0o644)
+	oldP, oldU, oldD, oldTTL := passwdFile, cpanelUsersDir, cpanelUserdata, RealtimeRootsTTL
+	passwdFile, cpanelUsersDir, cpanelUserdata, RealtimeRootsTTL = passwd, users, userdata, 0
+	defer func() { passwdFile, cpanelUsersDir, cpanelUserdata, RealtimeRootsTTL = oldP, oldU, oldD, oldTTL }()
+
+	got := map[string]bool{}
+	for _, r := range RealtimeRoots() {
+		got[r] = true
+	}
+	for _, want := range []string{pub, outside, node, py} {
+		if !got[want] {
+			t.Errorf("missing %s: %v", want, got)
+		}
+	}
+	for _, not := range []string{home, inside, filepath.Join(home, ".cache"), filepath.Join(home, "logs"), "/etc"} {
+		if got[not] {
+			t.Errorf("%s watched: %v", not, got)
+		}
+	}
+}

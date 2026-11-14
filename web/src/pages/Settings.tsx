@@ -519,7 +519,7 @@ function ScannerSection({ s, meta, admin, busy, onSave }: { s: ScannerS; meta: M
         <Advanced id="scanner" desc="Scan speed and time zone, new-rules sweep, the signature feeds one by one, YARA, file size, trim limit, file lists">
           <SettingRow
             title="Realtime: whole filesystem"
-            desc="Watch every folder at once (kernel 5.9+, CloudLinux 9): no folder limit, writes from CageFS included. Off: one watch per folder up to the memory-based limit, with an hourly sweep beyond it. Older kernels always use per-folder watches."
+            desc="Realtime watches the websites (every document root, addon and subdomains, Node.js and Python apps) and the temporary folders. On (kernel 5.9+, CloudLinux 9): whole disks at once, no folder limit, writes from CageFS included. Off, or older kernels: one watch per website folder (up to 1 crore). Scheduled scans cover whole home folders."
             recommended
           >
             <Toggle on={s.realtime_whole_fs !== false} disabled={dis} onChange={(v) => onSave({ realtime_whole_fs: v })} />
