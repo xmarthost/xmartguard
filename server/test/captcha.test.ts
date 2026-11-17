@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, startHarness, type Harness } from './helpers.js';
 import { envelopeMessage } from '../src/agent-sign.js';
@@ -56,6 +57,21 @@ const HU = JSON.stringify({ t: 1500, m: 12, k: 0, tr: true, tc: false });
 
 const link = () => `/v?s=${serverId}&ip=203.0.113.5&h=shop.example.com&u=/wp-login.php?redirect_to=/wp-admin/&reauth=1`;
 
+// Requests the portal over a real connection with this Host header: true
+// when the connection is closed without any answer (no status at all).
+function dropped(path: string, host: string, method = 'GET'): Promise<boolean> {
+  const u = new URL(h.url);
+  return new Promise((resolve) => {
+    const r = http.request({ host: u.hostname, port: u.port, path, method, headers: { host, 'x-forwarded-for': '203.0.113.5', 'content-type': 'application/json' }, agent: false }, (res) => {
+      res.resume();
+      resolve(false);
+    });
+    r.on('error', () => resolve(true));
+    if (method === 'POST') r.write('{}');
+    r.end();
+  });
+}
+
 async function verify(body: Record<string, string>, ip = '203.0.113.5') {
   const r = await h.app.inject({ method: 'POST', url: '/v/verify', headers: { 'x-forwarded-for': ip }, payload: body });
   return { status: r.statusCode, body: r.json() };
@@ -112,22 +128,24 @@ describe('CAPTCHA page for suspicious visitors', () => {
 
   // Netcraft/Hetzner (2026-11-13): a phishing site's visitor was sent to the
   // check, and the report named the portal's own address too. With a
-  // CAPTCHA domain the portal's address (and the bare IP) answers 404 for
-  // the check: no page, no redirect (owner: the main domain must never be
-  // used for the CAPTCHA).
-  it('serves the check only on the CAPTCHA domain: 404 on the portal address, no redirect', async () => {
+  // CAPTCHA domain the portal's address (and the bare IP) gives the check
+  // no answer at all (owner: the main domain must never be used for the
+  // CAPTCHA). A 404 kept Netcraft's report "active" (2026-11-17): now the
+  // connection is closed without a status, as for a site that cannot be
+  // reached.
+  it('serves the check only on the CAPTCHA domain: the portal address does not answer', async () => {
     const portalHost = new URL(h.url).host;
-    for (const host of [portalHost, '162.55.6.159', '162.55.6.159:443']) {
-      const r = await h.app.inject({ method: 'GET', url: link(), headers: { host } });
-      expect(r.statusCode, host).toBe(404);
-      expect(r.headers.location, host).toBeUndefined();
-      expect(r.body).not.toContain('is protected by');
-      expect(r.body).not.toContain('captcha.example.org');
+    const reported = `/v?s=${serverId}&ip=199.19.77.18&h=ahreftools.com&k=fw&u=%2Ffcx`;
+    for (const host of [portalHost, 'www.' + portalHost.replace(/:\d+$/, ''), '162.55.6.159', '162.55.6.159:443']) {
+      expect(await dropped(link(), host), host).toBe(true);
+      expect(await dropped(reported, host), host).toBe(true);
     }
-    for (const url of ['/v/verify', '/v/altcha.js', '/v/altcha/challenge']) {
-      const r = await h.app.inject({ method: url === '/v/verify' ? 'POST' : 'GET', url, headers: { host: portalHost }, ...(url === '/v/verify' ? { payload: {} } : {}) });
-      expect(r.statusCode, url).toBe(404);
+    for (const url of ['/v/verify', '/v/altcha.js', '/v/altcha/challenge', '/v/']) {
+      expect(await dropped(url, portalHost, url === '/v/verify' ? 'POST' : 'GET'), url).toBe(true);
     }
+    // The rest of the portal answers as before on the same address.
+    expect(await dropped('/api/health', portalHost)).toBe(false);
+    expect(await dropped('/vx', portalHost)).toBe(false);
     const ok = await h.app.inject({ method: 'GET', url: link(), headers: { host: 'captcha.example.org', 'x-forwarded-for': '203.0.113.5' } });
     expect(ok.statusCode).toBe(200);
     expect(ok.body).toContain('is protected by');
@@ -639,10 +657,9 @@ describe('CAPTCHA on the website’s own address', () => {
     expect(body).toContain('st.textContent=t');
     expect(body).not.toContain('st.innerHTML');
     // The portal's own host never lets a website frame the page.
-    // (Since 2026-11-13 it does not serve the check at all: 404.)
-    const onPortal = await fetch(h.url + url, { headers: { 'x-forwarded-for': '203.0.113.88' }, redirect: 'manual' });
-    expect(onPortal.status).toBe(404);
-    expect(onPortal.headers.get('location')).toBeNull();
+    // (Since 2026-11-13 it does not serve the check at all; since 2026-11-17 it
+    // does not answer.)
+    expect(await dropped(url, new URL(h.url).host)).toBe(true);
     // Without the frame parameters: no one may frame it.
     const plain = await h.app.inject({ method: 'GET', url: `/v?s=${serverId}&ip=203.0.113.88&h=shop.example.com&u=/wp-login.php`, headers: { host: 'captcha.example.org', 'x-forwarded-for': '203.0.113.88' } });
     expect(plain.headers['x-frame-options']).toBe('DENY');
@@ -766,8 +783,7 @@ describe('CAPTCHA on the website’s own address', () => {
       expect(page.body).toContain('PARENT="https://server1.example.net"');
       expect(page.body).toContain('"fh":"1"');
       // Not on the portal's own host, and not for a site its server denies.
-      const onPortal = await fetch(h.url + url, { headers: { 'x-forwarded-for': '203.0.113.95' }, redirect: 'manual' });
-      expect(onPortal.status).toBe(404);
+      expect(await dropped(url, new URL(h.url).host)).toBe(true);
       const evil = await h.app.inject({ method: 'GET', url: `/v?s=${serverId}&ip=203.0.113.95&h=paypal.com&fh=1&u=/`, headers: { host: 'captcha.example.org' } });
       expect(evil.statusCode).toBe(404);
       expect(evil.headers['x-frame-options']).toBe('DENY');
@@ -793,8 +809,7 @@ describe('CAPTCHA on the website’s own address', () => {
       const sEvil = await h.app.inject({ method: 'GET', url: `/v?s=${serverId}&ip=203.0.113.96&h=paypal.com&fs=1&u=/`, headers: { host: 'captcha.example.org' } });
       expect(sEvil.statusCode).toBe(404);
       expect(sEvil.headers['x-frame-options']).toBe('DENY');
-      const sOnPortal = await fetch(h.url + sUrl, { headers: { 'x-forwarded-for': '203.0.113.96' }, redirect: 'manual' });
-      expect(sOnPortal.status).toBe(404);
+      expect(await dropped(sUrl, new URL(h.url).host)).toBe(true);
       commands.length = 0;
       const sr = await verify({ s: serverId, ip: '203.0.113.96', h: 'shop.example.com', u: '/wp-login.php', fs: '1', token: 'good-token' }, '203.0.113.96');
       expect(sr.status).toBe(200);

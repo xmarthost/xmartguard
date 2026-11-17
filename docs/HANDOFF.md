@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.79** (see `VERSION`).
+- Current release: **0.24.80** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,21 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.80: the portal's domain does not answer /v at all**
+  (2026-11-17, owner: "can't be reached"; the app domain must never be
+  used for the CAPTCHA). Netcraft kept
+  app.xpguard.org/v?s=32f2f17d...&ip=199.19.77.18&h=ahreftools.com&k=fw&u=/fcx
+  "active" although it answered 404 since 0.24.65 (ahreftools.com is on
+  server1.mypowerfulserver.com; phishing kits answer 404 to crawlers too,
+  so a 404 is not trusted as removed). With a CAPTCHA domain of its own,
+  `/v` and `/v/*` on the portal's hostname, www.<portal> or a bare IP now
+  close the connection without any byte (`dropConnection`: reply.hijack +
+  socket.destroy). The rest of the portal on that address is unchanged;
+  the CAPTCHA domain serves the check as before. Behind the cPanel vhost
+  (LiteSpeed/Apache proxy) or Caddy the proxy itself reports an error
+  (502/503) for that path, no portal page. Tests: captcha "serves the check
+  only on the CAPTCHA domain: the portal address does not answer" (real
+  connections with Host headers, the reported link included).
 - **Release 0.24.79: full scans no longer scan every home twice; new
   websites not behind a full scan; IPDB CPU** (2026-11-17, owner).
   1. cPanel keeps a "nobody" entry in /var/cpanel/users whose home is "/".

@@ -1,6 +1,6 @@
 import { agentVisitor, isCloudflare, plainIP } from '../proxy.js';
 import { createHash } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { BlockList, isIP } from 'node:net';
 import { z } from 'zod';
 import type { Pool } from '../db.js';
@@ -358,6 +358,18 @@ function sameIP(a: string, b: string): boolean {
  * The request parameters. The WAF writes the page ("u") last and unescaped:
  * everything after "&u=" is the page, "&" and "?" included.
  */
+/**
+ * Closes the connection without answering: no status, headers or page. The
+ * request looks to a browser (or a link checker) like a site that cannot be
+ * reached; in front of a proxy, the proxy reports its own error.
+ */
+export function dropConnection(req: FastifyRequest, reply: FastifyReply) {
+  reply.hijack();
+  const sock = req.raw.socket;
+  if (sock && typeof sock.destroy === 'function') sock.destroy();
+  else reply.raw.destroy();
+}
+
 export function parseParams(rawUrl: string) {
   const q = rawUrl.indexOf('?');
   const query = q >= 0 ? rawUrl.slice(q + 1) : '';
@@ -607,10 +619,13 @@ export function captchaRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub
       .send(body);
 
   // With a CAPTCHA domain of its own, the check exists only there. On the
-  // portal's address (or the server's bare IP) /v answers 404: no page and
-  // no redirect. A phishing site whose visitor was sent to the check put
-  // app.xpguard.org into an abuse report (Netcraft via Hetzner, 2026-11-13),
-  // and a redirect from the portal's domain counted against it too (owner).
+  // portal's address (or the server's bare IP) /v gets no answer at all: the
+  // connection is closed without a byte (no status, no page, no redirect).
+  // A phishing site whose visitor was sent to the check put app.xpguard.org
+  // into an abuse report (Netcraft via Hetzner, 2026-11-13), a redirect from
+  // the portal's domain counted against it too, and Netcraft kept the old
+  // link "active" while it answered 404 (phishing kits answer 404 to
+  // crawlers too); owner, 2026-11-17: "can't be reached".
   app.addHook('onRequest', async (req, reply) => {
     let target = '';
     let portal = '';
@@ -626,12 +641,7 @@ export function captchaRoutes(app: FastifyInstance, pool: Pool, cfg: Config, hub
     const host = (req.headers.host ?? '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
     if (host === target) return;
     if (host !== portal && host !== `www.${portal}` && !isIP(host)) return;
-    return reply
-      .code(404)
-      .header('Cache-Control', 'no-store')
-      .header('X-Robots-Tag', 'noindex, nofollow')
-      .type('text/plain; charset=utf-8')
-      .send('Not found');
+    return dropConnection(req, reply);
   });
 
   // The CAPTCHA host's front page (the rest of the portal stays on its own host).
