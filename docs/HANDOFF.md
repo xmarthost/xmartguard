@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.78** (see `VERSION`).
+- Current release: **0.24.79** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,35 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.79: full scans no longer scan every home twice; new
+  websites not behind a full scan; IPDB CPU** (2026-11-17, owner).
+  1. cPanel keeps a "nobody" entry in /var/cpanel/users whose home is "/".
+     `Users()` skipped "/" and system homes only for non-cPanel servers, so
+     on cPanel the full, daily and weekly scans had a unit "nobody" that
+     walked /home, /home2 ... again (business500: units stuck at 538
+     "nobody" for 6+ hours while /home2 was rescanned; business600's weekly
+     the same). Now a home of "/", a system folder, or a folder holding
+     other accounts' homes is never an account, on any server
+     (TestUsersNeverRootOrParentHome).
+  2. One-folder scans (new website, quick, path) have their own slot and
+     run beside a full/daily/weekly scan (business100: a new website waited
+     33 h). Only one daily/weekly waits at a time: a second request returns
+     the waiting one (TestNewSiteScanNotBehindFullScan). New websites'
+     scans cut off by an agent restart start again at startup
+     (`RestartNewSiteScans`, TestNewSiteScansStartAgainAfterRestart).
+  3. IPDB CPU (s1 162%, s5 149%, websoul 97%, server100 90%):
+     `centralSuspects` checked every IPDB entry with `IsProtected`, which
+     parsed every protected address twice per entry with net.ParseIP /
+     ParseCIDR. Now `Firewall.ProtectedMatcher()` parses the protected list
+     once (netip prefixes, Overlaps; also catches a network that holds a
+     protected network, which Contains missed). `ParseAddr` uses netip
+     (same canonical text, TestParseAddrSameAsBefore,
+     TestProtectedMatcherSameAnswersAndFast).
+  4. `FanInotifyCap` 1,000,000 -> 250,000: with fanotify covering every
+     website, the inotify second net kept ~1 GB of kernel memory per
+     CloudLinux 9 server for nothing (all 17 servers: 0 folders unwatched).
+  No WAF reload involved. Note: the update restarts the agent, so running
+  full scans (business100 ~87%, business500) are cut off; start them again.
 - **Release 0.24.78: realtime watches the websites, as cPGuard** (2026-11-14,
   owner). cPGuard's files (/home/user/cpguard-reference) show it watches
   only document roots (watchlist.txt: 973 public_html and domain folders)

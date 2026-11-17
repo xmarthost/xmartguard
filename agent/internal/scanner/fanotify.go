@@ -31,8 +31,10 @@ var FanotifyEnabled = true
 
 // FanInotifyCap: while fanotify covers the accounts, inotify watches are
 // kept to this many (a second net for the first folders; the kernel memory
-// of millions of watches is not needed).
-var FanInotifyCap = 1000000
+// of millions of watches is not needed). 1,000,000 kept ~1 GB of kernel
+// memory and ~100 MB of the agent's on every CloudLinux 9 server for a
+// net fanotify already covers (fleet, 2026-11-15: 0 folders unwatched).
+var FanInotifyCap = 250000
 
 const fanMask = unix.FAN_CLOSE_WRITE | unix.FAN_MOVED_TO | unix.FAN_CREATE | unix.FAN_ONDIR
 

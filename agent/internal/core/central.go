@@ -432,12 +432,15 @@ func (a *Agent) centralSuspects() []string {
 	for _, c := range a.allowedInbound() {
 		skip[c] = true
 	}
+	// The protected addresses are read once for the whole list (100,000s
+	// of IPDB entries): checked one by one they took up to 1.6 cores.
+	protected := func(string) bool { return false }
+	if a.Firewall != nil {
+		protected = a.Firewall.ProtectedMatcher()
+	}
 	var out []string
 	for ip := range set {
-		if skip[ip] || net.ParseIP(ip) == nil && !strings.Contains(ip, "/") {
-			continue
-		}
-		if a.Firewall != nil && a.Firewall.IsProtected(ip) {
+		if skip[ip] || !firewall.ValidAddr(ip) || protected(ip) {
 			continue
 		}
 		out = append(out, ip)

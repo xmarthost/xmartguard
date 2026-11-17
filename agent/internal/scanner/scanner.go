@@ -128,8 +128,13 @@ type Scanner struct {
 	spikes  map[string]*spikeCount
 	cancels map[int64]context.CancelFunc
 	sem     chan struct{}
+	small   chan struct{} // one-folder scans (a new website, a path): not behind a full scan
 	users   map[uint32]string
+	// interrupted: new websites' scans an agent restart cut off.
+	interrupted []queuedScan
 }
+
+type queuedScan struct{ target, initiator string }
 
 // ScanRootFiles makes the scanner look at files owned by root. It is off:
 // root's files are the system's (cPanel builds, SpamAssassin's compiled
@@ -139,10 +144,40 @@ var ScanRootFiles = false
 
 // New creates a scanner and marks scans interrupted by a restart as failed.
 func New(db *sql.DB, st *settings.Store, log *slog.Logger) *Scanner {
-	s := &Scanner{DB: db, Settings: st, Log: log, cancels: map[int64]context.CancelFunc{}, sem: make(chan struct{}, 1), users: map[uint32]string{},
+	s := &Scanner{DB: db, Settings: st, Log: log, cancels: map[int64]context.CancelFunc{}, sem: make(chan struct{}, 1), small: make(chan struct{}, 1), users: map[uint32]string{},
 		KnownGood: wpcore.Default().Known}
+	if rows, err := db.Query(`SELECT target, initiator FROM scans WHERE kind = 'new' AND status IN ('queued','running') ORDER BY id`); err == nil {
+		for rows.Next() {
+			var q queuedScan
+			if rows.Scan(&q.target, &q.initiator) == nil {
+				s.interrupted = append(s.interrupted, q)
+			}
+		}
+		rows.Close()
+	}
 	_, _ = db.Exec(`UPDATE scans SET status = 'failed', error = 'interrupted by agent restart', finished_at = ? WHERE status IN ('queued','running')`, store.Now())
 	return s
+}
+
+// RestartNewSiteScans starts again the new websites' scans an agent restart
+// (an update) cut off: their websites are not new any more when the agent
+// looks again, so nothing else would scan them before the daily scan
+// (business100 had six waiting, 2026-11-17). Returns how many.
+func (s *Scanner) RestartNewSiteScans() int {
+	s.mu.Lock()
+	list := s.interrupted
+	s.interrupted = nil
+	s.mu.Unlock()
+	n := 0
+	for _, q := range list {
+		if st, err := os.Stat(q.target); err != nil || !st.IsDir() {
+			continue
+		}
+		if _, err := s.Start("new", q.target, q.initiator); err == nil {
+			n++
+		}
+	}
+	return n
 }
 
 // QuarantineDir holds quarantined files.
@@ -237,12 +272,20 @@ func Users() []HostingUser {
 			continue
 		}
 		uid, _ := strconv.Atoi(parts[2])
-		name, home := parts[0], parts[5]
+		name, home := parts[0], filepath.Clean(parts[5])
+		// A home of "/" or a system folder is never an account's own folder,
+		// even when cPanel lists the user: cPanel keeps a "nobody" entry
+		// (home "/") in /var/cpanel/users, and scanning it as an account
+		// walked every home on the server a second time (fleet, 2026-11-16:
+		// full scans ran twice as long).
+		if home == "/" || home == "." || systemPath(home) || home == "/nonexistent" {
+			continue
+		}
 		if len(cp) > 0 {
 			if !cp[name] {
 				continue
 			}
-		} else if uid < 1000 || uid >= 60000 || home == "/" || systemPath(home) || home == "/nonexistent" {
+		} else if uid < 1000 || uid >= 60000 {
 			continue
 		}
 		if st, err := os.Stat(home); err != nil || !st.IsDir() {
@@ -255,6 +298,30 @@ func Users() []HostingUser {
 		out = append(out, HostingUser{Name: name, Home: home, WebRoot: web})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return dropParentHomes(out)
+}
+
+// dropParentHomes leaves out a "home" that holds other accounts' homes (a
+// user whose home is /home or /home2): its folder is not one account's, and
+// scanning it would scan those accounts again.
+func dropParentHomes(users []HostingUser) []HostingUser {
+	homes := make([]string, 0, len(users))
+	for _, u := range users {
+		homes = append(homes, u.Home)
+	}
+	out := users[:0]
+	for _, u := range users {
+		parent := false
+		for _, h := range homes {
+			if h != u.Home && strings.HasPrefix(h, u.Home+"/") {
+				parent = true
+				break
+			}
+		}
+		if !parent {
+			out = append(out, u)
+		}
+	}
 	return out
 }
 
@@ -1074,6 +1141,16 @@ func (s *Scanner) Start(kind, target, initiator string) (int64, error) {
 	if len(roots) == 0 {
 		return 0, errors.New("no hosting accounts found to scan")
 	}
+	if kind == "daily" || kind == "weekly" {
+		// One whole-server scan waiting is enough: the next one starts from
+		// the last that finished (sweepSince), so a second queued behind a
+		// long full scan would only read the same files again (business100,
+		// 2026-11-17: two daily scans queued behind the full scan).
+		var waiting int64
+		if s.DB.QueryRow(`SELECT id FROM scans WHERE kind IN ('daily','weekly','full') AND status = 'queued' ORDER BY id LIMIT 1`).Scan(&waiting) == nil && waiting > 0 {
+			return waiting, nil
+		}
+	}
 	res, err := s.DB.Exec(`INSERT INTO scans (kind, target, status, initiator, started_at) VALUES (?,?,?,?,?)`, kind, target, "queued", initiator, store.Now())
 	if err != nil {
 		return 0, err
@@ -1123,6 +1200,9 @@ func max64Time(a, b time.Time) time.Time {
 	return b
 }
 
+// oneFolderScan: kinds that scan one folder, not the whole server.
+func oneFolderScan(kind string) bool { return kind == "new" || kind == "quick" || kind == "path" }
+
 // Stop cancels a queued or running scan.
 func (s *Scanner) Stop(id int64) error {
 	s.mu.Lock()
@@ -1149,13 +1229,21 @@ func (s *Scanner) run(ctx context.Context, id int64, kind string, roots []string
 		delete(s.cancels, id)
 		s.mu.Unlock()
 	}()
+	// A scan of one folder (a new website, a manual path) does not wait for
+	// a whole-server scan: a full scan runs for a day or two on the biggest
+	// servers, and new websites waited behind it for 33 hours (business100,
+	// 2026-11-16). They run one at a time beside it, at low speed.
+	sem := s.sem
+	if oneFolderScan(kind) {
+		sem = s.small
+	}
 	select {
-	case s.sem <- struct{}{}:
+	case sem <- struct{}{}:
 	case <-ctx.Done():
 		_, _ = s.DB.Exec(`UPDATE scans SET status='stopped', finished_at=? WHERE id=?`, store.Now(), id)
 		return
 	}
-	defer func() { <-s.sem }()
+	defer func() { <-sem }()
 	// This goroutine reads the engine's results and checks its hits again:
 	// lowest priority too.
 	lowPriorityThread()

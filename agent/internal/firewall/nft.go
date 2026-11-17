@@ -688,11 +688,12 @@ func (n NFT) Counters() map[string]uint64 {
 // ParseAddr validates an IP or CIDR and returns its canonical form.
 func ParseAddr(s string) (string, error) {
 	s = strings.TrimSpace(s)
-	if ip := net.ParseIP(s); ip != nil {
-		if v4 := ip.To4(); v4 != nil {
-			return v4.String(), nil
+	// netip parses without allocating (the portal's IPDB list of 100,000s
+	// of entries goes through here on every update).
+	if strings.IndexByte(s, '/') < 0 {
+		if a, err := netip.ParseAddr(s); err == nil && a.Zone() == "" {
+			return a.Unmap().String(), nil
 		}
-		return ip.String(), nil
 	}
 	p, err := ParseCIDR(s)
 	if err != nil {

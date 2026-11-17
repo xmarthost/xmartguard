@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os/exec"
 	"sort"
 	"strconv"
@@ -426,16 +427,60 @@ func (m *Manager) Apply() error {
 // the portal).
 func (m *Manager) IsProtected(addr string) bool { return m.isProtected(addr) }
 
-func (m *Manager) isProtected(addr string) bool {
-	if m.Protected == nil {
-		return false
-	}
-	for _, p := range m.Protected() {
-		if Contains(addr, p) || Contains(p, addr) {
-			return true
+func (m *Manager) isProtected(addr string) bool { return m.ProtectedMatcher()(addr) }
+
+// ProtectedMatcher reads the protected addresses once and returns a check
+// for many addresses: an address or network that covers a protected
+// address, or lies inside a protected network. Checking each of the
+// CAPTCHA's suspects with IsProtected parsed every protected address again
+// for every one of 100,000s of IPDB entries: up to 1.6 cores of the agent
+// (s1, s5, websoul, server100; 2026-11-15).
+func (m *Manager) ProtectedMatcher() func(addr string) bool {
+	var prot []netip.Prefix
+	if m.Protected != nil {
+		for _, p := range m.Protected() {
+			if pp, ok := addrPrefix(p); ok {
+				prot = append(prot, pp)
+			}
 		}
 	}
-	return false
+	return func(addr string) bool {
+		if len(prot) == 0 {
+			return false
+		}
+		a, ok := addrPrefix(addr)
+		if !ok {
+			return false
+		}
+		for _, p := range prot {
+			if p.Overlaps(a) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// addrPrefix reads an address ("1.2.3.4", "::1") or network ("1.2.3.0/24")
+// as a network; an IPv4-mapped IPv6 address is its IPv4 address.
+func addrPrefix(s string) (netip.Prefix, bool) {
+	s = strings.TrimSpace(s)
+	if strings.IndexByte(s, '/') >= 0 {
+		p, err := ParseCIDR(s)
+		return p, err == nil
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, false
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// ValidAddr reports an IP address or network (CIDR).
+func ValidAddr(s string) bool {
+	_, ok := addrPrefix(s)
+	return ok
 }
 
 func (m *Manager) trustedService(addr string) string {

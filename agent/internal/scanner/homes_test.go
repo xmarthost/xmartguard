@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -115,6 +116,47 @@ func TestRealtimeRootsWebsitesOnly(t *testing.T) {
 	for _, not := range []string{home, inside, filepath.Join(home, ".cache"), filepath.Join(home, "logs"), "/etc"} {
 		if got[not] {
 			t.Errorf("%s watched: %v", not, got)
+		}
+	}
+}
+
+// Fleet, 2026-11-16: cPanel keeps a "nobody" entry in /var/cpanel/users and
+// its home is "/". A full scan took it for an account and walked every home
+// a second time (business500: units stuck on "nobody" for hours while
+// /home2 was scanned again). A home of "/", a system folder, or a folder
+// holding other accounts' homes is never an account.
+func TestUsersNeverRootOrParentHome(t *testing.T) {
+	dir := t.TempDir()
+	parent := filepath.Join(dir, "home")
+	alice := filepath.Join(parent, "alice")
+	os.MkdirAll(filepath.Join(alice, "public_html"), 0o755)
+	passwd := filepath.Join(dir, "passwd")
+	os.WriteFile(passwd, []byte("nobody:x:65534:65534::/:/sbin/nologin\n"+
+		"alice:x:1001:1001::"+alice+":/bin/bash\n"+
+		"bulk:x:1002:1002::"+parent+"/:/bin/bash\n"+
+		"sys:x:1003:1003::/usr/share/sys:/bin/bash\n"), 0o644)
+	users := filepath.Join(dir, "cpusers")
+	os.MkdirAll(users, 0o755)
+	for _, u := range []string{"nobody", "alice", "bulk", "sys"} {
+		os.WriteFile(filepath.Join(users, u), []byte("PLAN=default\n"), 0o644)
+	}
+	oldP, oldU := passwdFile, cpanelUsersDir
+	passwdFile, cpanelUsersDir = passwd, users
+	defer func() { passwdFile, cpanelUsersDir = oldP, oldU }()
+
+	got := Users()
+	if len(got) != 1 || got[0].Name != "alice" || got[0].Home != alice {
+		t.Fatalf("users %+v", got)
+	}
+	for _, r := range FullRoots() {
+		if r == "/" || r == parent {
+			t.Fatalf("full scan root %s", r)
+		}
+	}
+	units := scanUnits([]string{alice, "/tmp"}, func(string, string, fs.DirEntry) bool { return false })
+	for _, u := range units {
+		if u.label == "nobody" {
+			t.Fatalf("unit %+v", u)
 		}
 	}
 }

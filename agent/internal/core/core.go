@@ -392,6 +392,9 @@ func (a *Agent) Start(ctx context.Context) {
 		if n := a.clearBlankAI(); n > 0 {
 			a.Log.Info("put back blank files an AI hash verdict had flagged", "count", n)
 		}
+		if n := a.Scanner.RestartNewSiteScans(); n > 0 {
+			a.Log.Info("new websites' scans cut off by the restart started again", "count", n)
+		}
 	}()
 	go a.trustedLoop(ctx)
 	go a.clamLoop(ctx)

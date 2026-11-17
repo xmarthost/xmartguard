@@ -800,3 +800,74 @@ func TestRealtimeWholeFilesystem(t *testing.T) {
 		t.Fatalf("stats %+v", st)
 	}
 }
+
+// Fleet, 2026-11-16/17: while a full scan ran for one or two days, new
+// websites' scans and daily scans waited behind it (business100: a new
+// website 33 hours, two daily scans queued). A one-folder scan runs beside
+// a whole-server scan; only one daily/weekly scan waits at a time.
+func TestNewSiteScanNotBehindFullScan(t *testing.T) {
+	s := newScanner(t)
+	s.sem <- struct{}{} // a whole-server scan is running
+	released := false
+	release := func() {
+		if !released {
+			released = true
+			<-s.sem
+		}
+	}
+	defer release()
+	root := writeTree(t, map[string]string{"mal/exec.php": malicious["exec.php"]})
+	id, err := s.Start("new", root, "new website (test)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sc := waitScan(t, s, id); sc.Status != "completed" || sc.Infected != 1 {
+		t.Fatalf("new website scan %+v", sc)
+	}
+	d1, err := s.Start("daily", "", "scheduler")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, _ := s.Start("daily", "", "scheduler")
+	w, _ := s.Start("weekly", "", "scheduler")
+	if d2 != d1 || w != d1 {
+		t.Fatalf("second whole-server scan queued: %d %d %d", d1, d2, w)
+	}
+	_ = s.Stop(d1)
+	release()
+	if sc := waitScan(t, s, d1); sc.Status != "stopped" {
+		t.Fatalf("daily %+v", sc)
+	}
+}
+
+// An update restarts the agent: new websites' scans waiting then were only
+// marked failed and never ran (business100: six waiting, 2026-11-17).
+func TestNewSiteScansStartAgainAfterRestart(t *testing.T) {
+	s := newScanner(t)
+	root := writeTree(t, map[string]string{"mal/exec.php": malicious["exec.php"]})
+	gone := filepath.Join(t.TempDir(), "deleted-site")
+	for _, tg := range []string{root, gone} {
+		s.DB.Exec(`INSERT INTO scans (kind, target, status, initiator, started_at) VALUES ('new', ?, 'queued', 'new website (u)', 1)`, tg)
+	}
+	s.DB.Exec(`INSERT INTO scans (kind, target, status, initiator, started_at) VALUES ('daily', 'x', 'queued', 'scheduler', 1)`)
+	s2 := New(s.DB, s.Settings, s.Log)
+	if n := s2.RestartNewSiteScans(); n != 1 {
+		t.Fatalf("restarted %d", n)
+	}
+	if n := s2.RestartNewSiteScans(); n != 0 {
+		t.Fatalf("restarted again %d", n)
+	}
+	scans, _ := s2.ListScans(10)
+	var again Scan
+	for _, sc := range scans {
+		if sc.Kind == "new" && sc.Target == root && sc.ID > 3 {
+			again = sc
+		}
+	}
+	if again.ID == 0 {
+		t.Fatalf("no new scan: %+v", scans)
+	}
+	if sc := waitScan(t, s2, again.ID); sc.Status != "completed" || sc.Infected != 1 {
+		t.Fatalf("%+v", sc)
+	}
+}
