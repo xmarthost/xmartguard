@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.80** (see `VERSION`).
+- Current release: **0.24.81** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,20 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.81: empty files are not "Restored by AI"** (2026-11-17,
+  owner: business700 showed index.html / radio-image.js "Restored by AI"
+  although the AI may only advise). Checked: 2,288 of business700's 2,632
+  ai_restored findings read; 1,314 are XG.AI.Malicious on empty files
+  (size 0, sha e3b0c442...), all put back at agent starts on 2026-11-14
+  10:17 and 22:15 UTC (0.24.70 and 0.24.78 updates) by `clearBlankAI`
+  (0.24.70), which used status ai_restored. The rest are October (453
+  PHP.Uploader on topspeed by the old AI act loop, fixed then; 520 put
+  back by an administrator). No code path lets the AI put a file back:
+  onAIVerdict only records, trims or applies the virus action (act mode or
+  a signature in review). Now `clearBlankAI` marks them "cleared" (false
+  positive) with a note saying the empty-file rule put them back, not the
+  AI; `relabelBlankAIRestored` relabels the older ones at startup (only
+  XG.AI.Malicious with the empty hash). Test: TestBlankFileNeverAIMalicious.
 - **Release 0.24.80: the portal's domain does not answer /v at all**
   (2026-11-17, owner: "can't be reached"; the app domain must never be
   used for the CAPTCHA). Netcraft kept

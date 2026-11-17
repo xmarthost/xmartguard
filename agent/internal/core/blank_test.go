@@ -3,6 +3,7 @@ package core
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,8 +60,25 @@ func TestBlankFileNeverAIMalicious(t *testing.T) {
 	if st != "detected" {
 		t.Fatalf("real file's detection: %s", st)
 	}
-	a.DB.QueryRow(`SELECT status FROM findings WHERE path = ?`, empty).Scan(&st)
-	if st == "detected" {
-		t.Fatal("blank file still detected")
+	// Put back by the rule, not by the AI (business700, 2026-11-17: 1,314
+	// empty files shown "Restored by AI" while the AI only advises).
+	var note string
+	a.DB.QueryRow(`SELECT status, note FROM findings WHERE path = ?`, empty).Scan(&st, &note)
+	if st != "cleared" || !strings.Contains(note, "not the AI") {
+		t.Fatalf("blank file: %s %q", st, note)
+	}
+	// Those labelled before are relabelled; a real AI restore is not touched.
+	a.DB.Exec(`INSERT INTO findings (source, path, owner, category, signature, status, sha256, size, created_at, updated_at) VALUES ('ai','/home/u/public_html/old.html','u','suspicious','XG.AI.Malicious','ai_restored',?,0,?,?)`, ai.EmptySHA, now, now)
+	a.DB.Exec(`INSERT INTO findings (source, path, owner, category, signature, status, sha256, size, created_at, updated_at) VALUES ('realtime','/home/u/public_html/up.php','u','virus','PHP.Uploader.MoveUploadedFile','ai_restored','cd',10,?,?)`, now, now)
+	if got := a.relabelBlankAIRestored(); got != 1 {
+		t.Fatalf("relabelled %d, want 1", got)
+	}
+	a.DB.QueryRow(`SELECT status FROM findings WHERE path = '/home/u/public_html/old.html'`).Scan(&st)
+	if st != "cleared" {
+		t.Fatalf("old blank: %s", st)
+	}
+	a.DB.QueryRow(`SELECT status FROM findings WHERE path = '/home/u/public_html/up.php'`).Scan(&st)
+	if st != "ai_restored" {
+		t.Fatalf("real AI restore relabelled: %s", st)
 	}
 }

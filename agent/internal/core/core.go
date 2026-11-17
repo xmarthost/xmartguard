@@ -389,6 +389,9 @@ func (a *Agent) Start(ctx context.Context) {
 		if n := a.Scanner.ReleasePaused(); n > 0 {
 			a.Log.Info("quarantined files left waiting by a pause of a signature that is never paused now", "count", n)
 		}
+		if n := a.relabelBlankAIRestored(); n > 0 {
+			a.Log.Info("empty files put back by the blank-file rule are no longer labelled restored by the AI", "count", n)
+		}
 		if n := a.clearBlankAI(); n > 0 {
 			a.Log.Info("put back blank files an AI hash verdict had flagged", "count", n)
 		}
@@ -2236,13 +2239,33 @@ func (a *Agent) clearBlankAI() int {
 		if err != nil || len(b) > 8192 || !ai.Blank(b) {
 			continue
 		}
-		if err := a.Scanner.ClearAs(id, scanner.StatusAIRestored); err != nil {
+		// A false positive of the AI's hash verdict, put back by this rule:
+		// not "Restored by AI" (business700, 2026-11-17: 1,314 empty files
+		// listed as restored by the AI while the AI may only advise).
+		if err := a.Scanner.ClearAs(id, "cleared"); err != nil {
 			a.Log.Warn("could not put back a blank file", "path", f.Path, "err", err)
 			continue
 		}
+		_, _ = a.DB.Exec(`UPDATE findings SET note = ? WHERE id = ?`, blankNote, id)
 		n++
 	}
 	return n
+}
+
+// blankNote explains an empty file put back by clearBlankAI.
+const blankNote = "Empty file: runs no code. A wrong AI hash verdict flagged it; xPGuard's empty-file rule put it back, not the AI (the AI only advises)."
+
+// relabelBlankAIRestored: findings clearBlankAI put back before 0.24.81
+// were labelled "Restored by AI"; they are false positives put back by the
+// rule. Returns how many were relabelled.
+func (a *Agent) relabelBlankAIRestored() int {
+	res, err := a.DB.Exec(`UPDATE findings SET status = 'cleared', note = ? WHERE status = ? AND signature = 'XG.AI.Malicious' AND sha256 = ?`,
+		blankNote, scanner.StatusAIRestored, ai.EmptySHA)
+	if err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	return int(n)
 }
 
 // clearFinding marks a detection as a false positive by hand.
