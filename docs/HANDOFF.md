@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.81** (see `VERSION`).
+- Current release: **0.24.82** (see `VERSION`).
 
 ## Working rules
 
@@ -332,6 +332,27 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.82: cPanel, WHM and webmail ports go to the CAPTCHA too**
+  (2026-11-18, owner). A customer on business500 (89.211.224.34, on the
+  IPDB) opened https://business500.mypowerfulserver.com:2083 and only got
+  ERR_CONNECTION_TIMED_OUT: the IPDB/ban redirect to the CAPTCHA was for
+  80/443 only, every other port of a listed address is dropped, so he never
+  had the check to let himself in (the owner whitelisted him by hand).
+  Now `firewall.CaptchaHTTPPorts` {80, 2082, 2086, 2095} go to the CAPTCHA
+  HTTP port and `CaptchaHTTPSPorts` {443, 2083, 2087, 2096} to its HTTPS
+  port (nft `redirect`, iptables multiport REDIRECT), and the keep-alive
+  reset (xg-ipdb / xg-tempban `reject with tcp reset`) covers them too. A
+  solved check (cpass) lets the address past the IPDB on every port, as
+  before; SSH, FTP, mail stay dropped. The CAPTCHA server already presents
+  the hostname's cPanel certificate. Portal-redirect mode comes back to
+  https://host<u> without the port, so `panelBack` sends a panel visitor
+  back to /cpanel, /whm or /webmail (cPanel's redirects to the right port);
+  site/frame mode stays on the port. `hostedHere` accepts the server's own
+  hostname (not in /etc/userdomains) and cpanel./webmail./whm./webdisk. of
+  a hosted domain. Tests: TestPanelPortsGoToCaptcha (nft -c checked),
+  TestCentralRedirectFromPanelPorts, TestHostedHerePanelNames; render
+  tests updated. Note: run the agent tests with `go test -p 1` (firewall
+  and core kernel tests share iptables when run in parallel).
 - **Release 0.24.81: empty files are not "Restored by AI"** (2026-11-17,
   owner: business700 showed index.html / radio-image.js "Restored by AI"
   although the AI may only advise). Checked: 2,288 of business700's 2,632

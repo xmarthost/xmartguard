@@ -489,3 +489,31 @@ func TestCentralRedirectSigned(t *testing.T) {
 		t.Fatalf("signature does not verify: %v", err)
 	}
 }
+
+// business500, 2026-11-18: visitors the firewall sends here from cPanel,
+// WHM or webmail come back from the portal's check without the port:
+// cPanel's /cpanel, /whm and /webmail lead to the right one.
+func TestCentralRedirectFromPanelPorts(t *testing.T) {
+	s, _ := newServer(t)
+	s.ServerID = "15d69a72-653a-47b6-90f6-fde737bce061"
+	s.Settings.Patch([]byte(`{"captcha":{"central":true,"central_url":"https://captcha.xpguard.org/v"}}`))
+	for host, u := range map[string]string{
+		"business500.example.net:2083": "/cpanel", "business500.example.net:2082": "/cpanel",
+		"business500.example.net:2087": "/whm", "webmail.shop.example.com:2096": "/webmail",
+		"shop.example.com": "/frontend/x", "shop.example.com:8443": "/frontend/x",
+	} {
+		r := httptest.NewRequest("GET", "/frontend/x", nil)
+		r.Host = host
+		r.Header.Set("Accept", "text/html")
+		r.RemoteAddr = "89.211.224.34:4000"
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		loc := w.Header().Get("Location")
+		if w.Code != 302 || !strings.HasSuffix(loc, "&k=fw&u="+u) || strings.Contains(loc, ":20") {
+			t.Errorf("%s: %d %q", host, w.Code, loc)
+		}
+	}
+	if panelBack("x:443") != "" || panelBack("x") != "" {
+		t.Fatal("panelBack on a website port")
+	}
+}

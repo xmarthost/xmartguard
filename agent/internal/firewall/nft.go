@@ -253,8 +253,8 @@ func (r Ruleset) Render() string {
 				if strings.HasPrefix(st, "ipdb") {
 					fmt.Fprintf(&b, "\t\t%s saddr @cpass%s return\n", fam[0], fam[1])
 				}
-				fmt.Fprintf(&b, "\t\ttcp dport 80 %s saddr @%s redirect to :%d\n", fam[0], st, cp.HTTPPort)
-				fmt.Fprintf(&b, "\t\ttcp dport 443 %s saddr @%s redirect to :%d\n", fam[0], st, cp.HTTPSPort)
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @%s redirect to :%d\n", nftPortSet(CaptchaHTTPPorts), fam[0], st, cp.HTTPPort)
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @%s redirect to :%d\n", nftPortSet(CaptchaHTTPSPorts), fam[0], st, cp.HTTPSPort)
 			}
 		}
 		b.WriteString("\t}\n")
@@ -307,10 +307,10 @@ func (r Ruleset) Render() string {
 	if cp := r.Captcha; cp != nil {
 		for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
 			if cp.TempBan {
-				fmt.Fprintf(&b, "\t\ttcp dport { 80, 443 } %s saddr @tempban%s counter reject with tcp reset comment \"xg-tempban\"\n", fam[0], fam[1])
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @tempban%s counter reject with tcp reset comment \"xg-tempban\"\n", nftPortSet(captchaWebPorts()), fam[0], fam[1])
 			}
 			if cp.IPDB {
-				fmt.Fprintf(&b, "\t\ttcp dport { 80, 443 } %s saddr != @cpass%s %s saddr @ipdb%s counter reject with tcp reset comment \"xg-ipdb\"\n", fam[0], fam[1], fam[0], fam[1])
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr != @cpass%s %s saddr @ipdb%s counter reject with tcp reset comment \"xg-ipdb\"\n", nftPortSet(captchaWebPorts()), fam[0], fam[1], fam[0], fam[1])
 			}
 		}
 	}

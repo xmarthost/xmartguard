@@ -393,7 +393,7 @@ func TestRenderIPTables(t *testing.T) {
 		t.Errorf("multiport chunks: %d\n%s", n, out)
 	}
 	nat := renderNAT(rs, false)
-	if !strings.Contains(nat, "--dport 443 -m set --match-set xg_tban4 src -j REDIRECT --to-ports 7743") {
+	if !strings.Contains(nat, "-m multiport --dports 443,2083,2087,2096 -m set --match-set xg_tban4 src -j REDIRECT --to-ports 7743") {
 		t.Errorf("nat: %s", nat)
 	}
 }

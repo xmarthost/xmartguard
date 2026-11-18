@@ -422,6 +422,9 @@ func (s *Server) centralURL(r *http.Request, ip string) string {
 		}
 	}
 	back = safeBack(back)
+	if b := panelBack(r.Host); b != "" && kind != "" {
+		back = b
+	}
 	host := hostOf(r.Host)
 	if host == "" || strings.ContainsAny(host, "/?#@&= ") {
 		return ""
@@ -437,6 +440,26 @@ func (s *Server) centralURL(r *http.Request, ip string) string {
 	// after "&u=".
 	return fmt.Sprintf("%s?s=%s&ip=%s&h=%s%s%s&u=%s", base, url.QueryEscape(s.ServerID), url.QueryEscape(ip), url.QueryEscape(host), kind,
 		s.linkTag(ip, host, strings.TrimPrefix(kind, "&k=")), back)
+}
+
+// panelBack: a visitor the firewall sent here from cPanel, WHM or webmail
+// (their ports go to the CAPTCHA too) comes back from the portal's check to
+// https://<host><page>, without the port: cPanel's /cpanel, /whm and
+// /webmail lead to the right port again. "" for any other port.
+func panelBack(hostport string) string {
+	_, port, err := net.SplitHostPort(hostport)
+	if err != nil {
+		return ""
+	}
+	switch port {
+	case "2082", "2083":
+		return "/cpanel"
+	case "2086", "2087":
+		return "/whm"
+	case "2095", "2096":
+		return "/webmail"
+	}
+	return ""
 }
 
 // token binds a challenge answer to an address and an expiry.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -642,15 +643,34 @@ func (a *Agent) centralLiftBan(ip string) {
 // website on the list of this server's domains. Without a list, nothing is.
 func hostedHere(host string, domains map[string]string) bool {
 	h := waf.NormHost(host)
-	if h == "" || len(domains) == 0 {
+	if h == "" {
+		return false
+	}
+	// The server's own name: its cPanel, WHM and webmail ports are sent to
+	// the CAPTCHA too (firewall.CaptchaHTTPSPorts), and /etc/userdomains
+	// does not list it.
+	if own, err := serverHostname(); err == nil && own != "" && h == strings.ToLower(strings.TrimSuffix(own, ".")) {
+		return true
+	}
+	if len(domains) == 0 {
 		return false
 	}
 	if _, ok := domains[h]; ok {
 		return true
 	}
-	_, ok := domains[strings.TrimPrefix(h, "www.")]
-	return ok
+	// www., and cPanel's service subdomains of a hosted domain.
+	for _, p := range []string{"www.", "cpanel.", "webmail.", "whm.", "webdisk."} {
+		if rest, cut := strings.CutPrefix(h, p); cut {
+			if _, ok := domains[rest]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
+
+// serverHostname is replaced in tests.
+var serverHostname = os.Hostname
 
 // lookupIP and localAddrs are replaced in tests.
 var (

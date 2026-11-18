@@ -274,3 +274,24 @@ func TestCentralCaptchaOnSite(t *testing.T) {
 		t.Fatal("unknown mode kept")
 	}
 }
+
+// business500, 2026-11-18: cPanel, WHM and webmail ports of IPDB-listed
+// visitors go to the CAPTCHA too; the check is for the server's own name
+// (not in /etc/userdomains) or a hosted domain's cpanel./webmail. name.
+func TestHostedHerePanelNames(t *testing.T) {
+	old := serverHostname
+	serverHostname = func() (string, error) { return "business500.example.net", nil }
+	defer func() { serverHostname = old }()
+	d := map[string]string{"shop.example.com": "shop"}
+	for host, want := range map[string]bool{
+		"business500.example.net": true, "BUSINESS500.example.net:2083": true, "cpanel.shop.example.com": true,
+		"webmail.shop.example.com": true, "whm.shop.example.com": true, "cpanel.evil.com": false, "x.business500.example.net": false,
+	} {
+		if got := hostedHere(host, d); got != want {
+			t.Errorf("%q: %v", host, got)
+		}
+	}
+	if !hostedHere("business500.example.net", nil) || hostedHere("shop.example.com", nil) {
+		t.Error("own name without a domain list")
+	}
+}

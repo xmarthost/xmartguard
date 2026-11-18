@@ -424,10 +424,10 @@ func renderRules(r Ruleset, v6 bool) string {
 	// the CAPTCHA (see the nftables rules).
 	if cp := r.Captcha; cp != nil {
 		if cp.TempBan {
-			jump("-p tcp -m multiport --dports 80,443 -m set --match-set xg_tban"+sfx+" src", "xg-tempban", "REJECT --reject-with tcp-reset")
+			jump("-p tcp -m multiport --dports "+iptPorts(captchaWebPorts())+" -m set --match-set xg_tban"+sfx+" src", "xg-tempban", "REJECT --reject-with tcp-reset")
 		}
 		if cp.IPDB && len(r.IPDB) > 0 {
-			jump("-p tcp -m multiport --dports 80,443 -m set ! --match-set xg_cpass"+sfx+" src -m set --match-set xg_ipdb"+sfx+" src", "xg-ipdb", "REJECT --reject-with tcp-reset")
+			jump("-p tcp -m multiport --dports "+iptPorts(captchaWebPorts())+" -m set ! --match-set xg_cpass"+sfx+" src -m set --match-set xg_ipdb"+sfx+" src", "xg-ipdb", "REJECT --reject-with tcp-reset")
 		}
 	}
 	if len(r.IPDB) > 0 {
@@ -581,8 +581,8 @@ func renderNAT(r Ruleset, v6 bool) string {
 			if strings.HasPrefix(st, "xg_ipdb") {
 				fmt.Fprintf(&b, "-A %s -m set --match-set xg_cpass%s src -j RETURN\n", ChainCaptcha, sfx)
 			}
-			fmt.Fprintf(&b, "-A %s -p tcp --dport 80 -m set --match-set %s src -j REDIRECT --to-ports %d\n", ChainCaptcha, st, cp.HTTPPort)
-			fmt.Fprintf(&b, "-A %s -p tcp --dport 443 -m set --match-set %s src -j REDIRECT --to-ports %d\n", ChainCaptcha, st, cp.HTTPSPort)
+			fmt.Fprintf(&b, "-A %s -p tcp -m multiport --dports %s -m set --match-set %s src -j REDIRECT --to-ports %d\n", ChainCaptcha, iptPorts(CaptchaHTTPPorts), st, cp.HTTPPort)
+			fmt.Fprintf(&b, "-A %s -p tcp -m multiport --dports %s -m set --match-set %s src -j REDIRECT --to-ports %d\n", ChainCaptcha, iptPorts(CaptchaHTTPSPorts), st, cp.HTTPSPort)
 		}
 	}
 	b.WriteString("COMMIT\n")
