@@ -304,6 +304,19 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
 
 ## How things work (recent, easy to get wrong)
 
+- **A blocked person always gets the CAPTCHA, never a silent timeout
+  (owner, 2026-11-18: "hum past mein bhi ye issue kafi bar discuss kr chuke
+  hai").** Customers on IPDB-listed or banned addresses kept reporting
+  cPanel / sites that "can't be reached" (0.24.41 left "cPanel :2083
+  aborts" unexplained; business500 89.211.224.34 on 2026-11-18). Root
+  cause: only 80/443 were redirected to the CAPTCHA, every other port of a
+  listed address was dropped. Rule from now on: every port a person opens
+  in a browser (websites 80/443, cPanel 2082/2083, WHM 2086/2087, webmail
+  2095/2096; `firewall.CaptchaHTTPPorts` / `CaptchaHTTPSPorts`) goes to the
+  check, and a pass lets the address past the IPDB on every port. When a
+  new browser-facing port appears (a panel, a custom admin port), add it
+  there with a test; never answer such a report by whitelisting the
+  address alone.
 - **WAF direction agreed with the owner (2026-10-31).** Free rules only:
   OWASP CRS stays (the only free, regularly updated set; Imunify360's WAF
   needs its paid licence, ImunifyAV has no WAF, coraza-coreruleset is the
