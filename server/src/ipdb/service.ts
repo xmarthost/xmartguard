@@ -75,6 +75,9 @@ export function entryText(cidr: string): string {
  */
 export const CLEARED_DAYS = 1;
 
+/** Different servers that must report an address before the fleet lists it. */
+export const FLEET_MIN_SERVERS = 2;
+
 /**
  * Most entries taken from one ipdb.sync answer (what an agent sends at
  * most); an agent is a customer's machine and may send anything.
@@ -240,21 +243,25 @@ export class IPDBService {
   private async doRebuild(): Promise<void> {
     this.dirty = false;
     const c = this.cfg;
-    // Reports from the platform's own servers list an address on the usual
-    // threshold. A customer controls their server and can report anyone (a
-    // competitor, a payment gateway), so customers' reports count only when
-    // servers of at least two different accounts agree.
+    // An address is listed for the whole fleet only when at least two
+    // different servers reported it (FLEET_MIN_SERVERS): one server banning
+    // the same address again and again is one witness, often its own
+    // customer (a mail app with an old password, an office behind one
+    // address: 78.101.151.120 and 89.211.224.34, Qatar, 2026-11-18). A
+    // customer controls their server and can report anyone (a competitor, a
+    // payment gateway), so customers' reports count only when servers of at
+    // least two different accounts agree. DoS bans are never evidence (many
+    // people behind one address open many connections).
     const { rows: agg } = await this.pool.query(
       `SELECT ip::cidr::text AS cidr, count(DISTINCT server_id)::int AS reporters, count(*)::int AS reports,
               min(created_at) AS first_seen, max(created_at) AS last_seen,
               (array_agg(reason ORDER BY id DESC))[1] AS reason
          FROM ipdb_reports
-        WHERE created_at > now() - make_interval(days => $1)
+        WHERE created_at > now() - make_interval(days => $1) AND source NOT IN ('dos', 'mailpass')
         GROUP BY ip
-       HAVING count(DISTINCT server_id) FILTER (WHERE $4::uuid IS NULL OR account_id = $4) >= $2
-           OR count(*) FILTER (WHERE $4::uuid IS NULL OR account_id = $4) >= $3
+       HAVING count(DISTINCT server_id) FILTER (WHERE $3::uuid IS NULL OR account_id = $3) >= $2
            OR (count(DISTINCT account_id) >= 2 AND count(DISTINCT server_id) >= $2)`,
-      [c.ipdbWindowDays, c.ipdbMinReporters, c.ipdbMinReports, await platformAccount(this.pool)],
+      [c.ipdbWindowDays, Math.max(FLEET_MIN_SERVERS, c.ipdbMinReporters), await platformAccount(this.pool)],
     );
     if (agg.length) {
       await this.pool.query(
@@ -419,7 +426,9 @@ export class IPDBService {
         { since: Number(srv.ipdb_cursor), since_probe: Number(srv.ipdb_probe_cursor) },
         60_000,
       )) as SyncResult;
-      const valid = (r: { id?: unknown; ip?: unknown }) => typeof r?.id === 'number' && reportable(String(r.ip));
+      // DoS bans are not attack evidence (older agents still send them).
+      const valid = (r: { id?: unknown; ip?: unknown; source?: unknown }) =>
+        typeof r?.id === 'number' && reportable(String(r.ip)) && r.source !== 'dos' && r.source !== 'mailpass';
       const reports = [...(data.reports ?? []).slice(0, SYNC_MAX.reports).filter(valid), ...(data.probes ?? []).slice(0, SYNC_MAX.probes).filter(valid)];
       let cursor = Number(srv.ipdb_cursor);
       for (const r of data.reports ?? []) if (typeof r?.id === 'number' && Number.isSafeInteger(r.id) && r.id > cursor) cursor = r.id;

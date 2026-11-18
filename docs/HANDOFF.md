@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.82** (see `VERSION`).
+- Current release: **0.24.83** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,35 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.83: customers' own addresses no longer listed on the
+  fleet IPDB; fast Check IP** (2026-11-18, owner). Two customers in Qatar
+  (78.101.151.120, 89.211.224.34) were blocked fleet-wide: their mail apps
+  failed "5 Dovecot logins in 10 min" on their own mailboxes (old
+  passwords), then the 1-hour ban ending let them reconnect in a burst
+  ("DoS: more than 150 new connections per minute", every hour at :16);
+  every ban was reported, and the portal listed an address on 3 reports
+  of the platform's servers even from one server. Three fixes:
+  1. Agent: a brute-force ban made only of failed mail logins (Dovecot,
+     Exim SMTP auth, Postfix SASL) on mailboxes that exist (`mailbox.go`:
+     cPanel account, or box@domain in /home/<user>/etc/<domain>/passwd;
+     user from `user=<>`, `(set_id=)` or `passwd-file(user,ip)`; "unknown
+     user" lines are attacks) is source `mailpass`: still banned here,
+     never reported. One failure on another user makes it a normal ban.
+  2. Agent: DoS bans are no longer reported (`IPDBReports` sources
+     bruteforce, waf, scanner); the portal also drops `dos`/`mailpass`
+     reports from older agents and ignores them when building.
+  3. Portal: the fleet lists an address only when at least two different
+     servers reported it (`FLEET_MIN_SERVERS`; customers' reports still
+     need two accounts). Migration 039 deletes the DoS reports, community
+     entries with fewer than 2 reporters, and both customers' addresses
+     (reports and non-manual entries). AbuseIPDB and feeds unchanged.
+  Check IP (fw.check, Firewall page search): the IPDB lookup copied and
+  re-parsed all ~570,000 entries per search; now binary search on the
+  sorted cached list plus the parsed networks (`ipdbMatch`), events by the
+  new `fw_events(ip)` index (fw.events with a whole address in q uses it
+  too). Tests: firewall TestMailPasswordAndDoSNotReported,
+  TestCheckIPFastOnLargeIPDB; portal ipdb-trust (two servers, DoS never
+  lists), agent-e2e updated.
 - **Release 0.24.82: cPanel, WHM and webmail ports go to the CAPTCHA too**
   (2026-11-18, owner). A customer on business500 (89.211.224.34, on the
   IPDB) opened https://business500.mypowerfulserver.com:2083 and only got

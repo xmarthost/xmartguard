@@ -908,4 +908,19 @@ DELETE FROM ai_kb WHERE sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b93
 DELETE FROM ai_kb_account WHERE sha256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855';
 `,
   },
+  {
+    version: '039_ipdb_two_servers',
+    sql: `
+-- The fleet lists an address only when two different servers reported it,
+-- and DoS bans are no evidence (2026-11-18: customers' own addresses in
+-- Qatar listed by one server's mail-password and DoS bans). Entries one
+-- server put there go; the next rebuild lists again what still qualifies.
+DELETE FROM ipdb_reports WHERE source = 'dos';
+DELETE FROM ipdb_entries WHERE source = 'community' AND reporters < 2;
+-- The two customers' own addresses (owner: remove them from the list),
+-- whatever listed them; an operator's manual entry stays.
+DELETE FROM ipdb_reports WHERE ip IN ('78.101.151.120', '89.211.224.34');
+DELETE FROM ipdb_entries WHERE cidr IN ('78.101.151.120/32', '89.211.224.34/32') AND source <> 'manual';
+`,
+  },
 ];

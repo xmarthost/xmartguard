@@ -310,6 +310,18 @@ describe('agent end-to-end', () => {
     expect(rep.rows.filter((r) => r.source !== 'waf-probe').map((r) => r.ip)).toEqual(['203.0.113.50', '203.0.113.50', '203.0.113.50']);
     expect(rep.rows.filter((r) => r.source === 'waf-probe').map((r) => r.ip)).toEqual(['203.0.113.61', '203.0.113.61', '203.0.113.61']);
     expect(Number((await h.pool.query('SELECT ipdb_probe_cursor FROM servers WHERE id = $1', [serverId])).rows[0].ipdb_probe_cursor)).toBeGreaterThan(0);
+    // One server is one witness: the fleet lists an address a second
+    // server reported too (2026-11-18).
+    await h.ipdb.rebuild();
+    expect(h.ipdb.entries).not.toContain('203.0.113.50');
+    const { rows: other } = await h.pool.query(
+      "INSERT INTO servers (account_id, hostname, public_key) SELECT account_id, 'second-witness', 'x' FROM servers WHERE id = $1 RETURNING id, account_id",
+      [serverId],
+    );
+    await h.pool.query(
+      "INSERT INTO ipdb_reports (ip, server_id, account_id, source, reason) VALUES ('203.0.113.50', $1, $2, 'bruteforce', 'test'), ('203.0.113.61', $1, $2, 'waf-probe', 'test')",
+      [other[0].id, other[0].account_id],
+    );
     await h.ipdb.rebuild();
     expect(h.ipdb.entries).toContain('203.0.113.50');
     expect(h.ipdb.entries).toContain('203.0.113.61');
@@ -366,7 +378,7 @@ describe('agent end-to-end', () => {
     expect(sum.body.countries).toEqual([{ country: 'NL', hits: 9, ips: 1 }]);
 
     const chk = await c.req('GET', '/api/ipdb/check?ip=203.0.113.50');
-    expect(chk.body).toMatchObject({ listed: true, reports: 3, reporters: 1 });
+    expect(chk.body).toMatchObject({ listed: true, reporters: 2 });
 
     // Operator management: manual entries, whitelist, protection of own servers.
     expect((await c.req('POST', '/api/ipdb/entries', { cidr: '198.51.100.0/24', note: 'bad net' })).status).toBe(200);

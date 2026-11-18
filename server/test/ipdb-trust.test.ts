@@ -52,6 +52,14 @@ describe("IPDB: one customer's agent cannot change the fleet's list", () => {
     await ipdb.syncServer(own);
     await ipdb.rebuild();
     expect(ipdb.entries).not.toContain('198.51.100.20');
+    // One server is one witness, however often it bans the address (often
+    // its own customer: a mail app with an old password, 2026-11-18): a
+    // second server of the platform lists it.
+    expect(ipdb.entries).not.toContain('198.51.100.22');
+    const own2 = await server(master);
+    answers.set(own2, { reports: reports('198.51.100.22', 1) });
+    await ipdb.syncServer(own2);
+    await ipdb.rebuild();
     expect(ipdb.entries).toContain('198.51.100.22');
     // A second, independent account reports the same address: listed.
     answers.set(b, { reports: reports('198.51.100.21', 1) });
@@ -59,6 +67,28 @@ describe("IPDB: one customer's agent cannot change the fleet's list", () => {
     await ipdb.rebuild();
     expect(ipdb.entries).toContain('198.51.100.21');
     expect(ipdb.entries).not.toContain('198.51.100.20');
+  });
+
+  // 2026-11-18: a DoS ban (many people or mail apps behind one address)
+  // is no attack evidence, from any number of servers; older agents still
+  // send them.
+  it('never lists an address for DoS bans, and drops what one server listed', async () => {
+    const s1 = await server(master);
+    const s2 = await server(master);
+    const dos = (ip: string) => [{ id: nextId++, ip, source: 'dos', reason: 'DoS: more than 150 new connections per minute', at: Date.now() / 1000 }];
+    answers.set(s1, { reports: dos('198.51.100.40') });
+    answers.set(s2, { reports: dos('198.51.100.40') });
+    await ipdb.syncServer(s1);
+    await ipdb.syncServer(s2);
+    await ipdb.rebuild();
+    expect(ipdb.entries).not.toContain('198.51.100.40');
+    const { rows } = await h.pool.query("SELECT count(*)::int AS n FROM ipdb_reports WHERE ip = '198.51.100.40'");
+    expect(rows[0].n).toBe(0);
+    // An entry one server put there before (migration 039 removes them).
+    await h.pool.query("INSERT INTO ipdb_entries (cidr, source, reporters, reports, reason, expires_at) VALUES ('198.51.100.41', 'community', 1, 6, 'DoS', now() + interval '30 days')");
+    await h.pool.query("DELETE FROM ipdb_entries WHERE source = 'community' AND reporters < 2");
+    await ipdb.rebuild();
+    expect(ipdb.entries).not.toContain('198.51.100.41');
   });
 
   it("takes CAPTCHA clearings from the platform's servers only", async () => {

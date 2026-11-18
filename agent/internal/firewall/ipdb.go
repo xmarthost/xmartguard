@@ -244,7 +244,7 @@ type IPDBReport struct {
 // IPDBReports returns automatic bans with id > since (oldest first).
 func (m *Manager) IPDBReports(since int64, limit int) ([]IPDBReport, error) {
 	rows, err := m.DB.Query(`SELECT id, ip, source, reason, created_at FROM fw_events
-		WHERE id > ? AND source IN ('bruteforce','dos','waf','scanner') ORDER BY id LIMIT ?`, since, limit)
+		WHERE id > ? AND source IN ('bruteforce','waf','scanner') ORDER BY id LIMIT ?`, since, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +404,40 @@ func (m *Manager) IPDBEntries() []string {
 }
 
 func (m *Manager) ipdbEntries() []string {
+	return slices.Clone(m.ipdbView())
+}
+
+// ipdbMatch finds the IPDB entry holding an address (canonical text): the
+// single addresses by binary search in the sorted list, the networks one by
+// one. Check IP (the Firewall page's search) went through all 570,000
+// entries with Contains, parsing each again: seconds per search
+// (server100, 2026-11-18).
+func (m *Manager) ipdbMatch(ip string) (string, bool) {
+	list := m.ipdbView()
+	if i := sort.SearchStrings(list, ip); i < len(list) && list[i] == ip {
+		return ip, true
+	}
+	a, err := netip.ParseAddr(ip)
+	if err != nil {
+		return "", false
+	}
+	a = a.Unmap()
+	m.ipdbMu.Lock()
+	nets, texts := m.ipdbNets, m.ipdbNetText
+	m.ipdbMu.Unlock()
+	for i, n := range nets {
+		if n.Contains(a) {
+			return texts[i], true
+		}
+	}
+	return "", false
+}
+
+// ipdbView is the cached list (not to be changed by the caller).
+func (m *Manager) ipdbView() []string {
+	if m.IPDB == nil {
+		return nil
+	}
 	version, entries := m.IPDB.Snapshot()
 	if len(entries) == 0 {
 		return nil
@@ -419,7 +453,7 @@ func (m *Manager) ipdbEntries() []string {
 	m.ipdbMu.Lock()
 	defer m.ipdbMu.Unlock()
 	if key == m.ipdbKey && m.ipdbList != nil {
-		return slices.Clone(m.ipdbList)
+		return m.ipdbList
 	}
 	var protected []netip.Prefix
 	for _, p := range prot {
@@ -440,8 +474,18 @@ next:
 		out = append(out, e)
 	}
 	sort.Strings(out)
-	m.ipdbKey, m.ipdbList = key, out
-	return slices.Clone(out)
+	var nets []netip.Prefix
+	var texts []string
+	for _, e := range out {
+		if strings.Contains(e, "/") {
+			if pf, err := ParseCIDR(e); err == nil {
+				nets = append(nets, pf)
+				texts = append(texts, e)
+			}
+		}
+	}
+	m.ipdbKey, m.ipdbList, m.ipdbNets, m.ipdbNetText = key, out, nets, texts
+	return out
 }
 
 // parseEntry reads an address or a CIDR as a prefix.

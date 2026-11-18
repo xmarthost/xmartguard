@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS fw_events (
   status      TEXT NOT NULL            -- blocked | unblocked | expired
 );
 CREATE INDEX IF NOT EXISTS fw_events_created ON fw_events(created_at);
+CREATE INDEX IF NOT EXISTS fw_events_ip ON fw_events(ip);
 CREATE TABLE IF NOT EXISTS ipdb_hits (
   entry       TEXT PRIMARY KEY,        -- IPDB list entry (IP or CIDR) that matched
   country     TEXT NOT NULL DEFAULT '',

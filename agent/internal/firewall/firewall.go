@@ -200,6 +200,9 @@ type Manager struct {
 	ipdbMu   sync.Mutex
 	ipdbKey  string
 	ipdbList []string
+	// ipdbNets: the networks of ipdbList, parsed (for ipdbMatch).
+	ipdbNets    []netip.Prefix
+	ipdbNetText []string
 
 	// applyMu serialises Apply (build and load): an older snapshot built
 	// during a slow apply must never be loaded after a newer one.
@@ -992,17 +995,14 @@ func (m *Manager) Check(addr string) (CheckResult, error) {
 		}
 	}
 	if m.IPDB != nil && m.Settings.Get().IPDB.Enabled {
-		for _, e := range m.ipdbEntries() {
-			if Contains(e, res.IP) {
-				found("IPDB")
-				if best == 0 && pass {
-					res.Status = "ipdb-listed, let past by a solved CAPTCHA (" + e + ")"
-					best = -1
-				} else if best == 0 {
-					res.Status = "ipdb-blocked (" + e + ")"
-					best = -1
-				}
-				break
+		if e, ok := m.ipdbMatch(res.IP); ok {
+			found("IPDB")
+			if best == 0 && pass {
+				res.Status = "ipdb-listed, let past by a solved CAPTCHA (" + e + ")"
+				best = -1
+			} else if best == 0 {
+				res.Status = "ipdb-blocked (" + e + ")"
+				best = -1
 			}
 		}
 	}
@@ -1028,7 +1028,8 @@ func (m *Manager) Check(addr string) (CheckResult, error) {
 	if res.Trusted != "" && best <= 0 {
 		res.Status = "allowed"
 	}
-	evs, _, _ := m.Events(EventFilter{Query: res.IP, Limit: 20})
+	// This address's own events (indexed), not a text search of every event.
+	evs, _, _ := m.Events(EventFilter{IP: res.IP, Limit: 20})
 	res.Events = evs
 	return res, nil
 }
@@ -1036,6 +1037,7 @@ func (m *Manager) Check(addr string) (CheckResult, error) {
 // EventFilter narrows Events.
 type EventFilter struct {
 	Query  string `json:"q"`
+	IP     string `json:"ip"` // exactly this address
 	Status string `json:"status"`
 	Limit  int    `json:"limit"`
 	Offset int    `json:"offset"`
@@ -1045,8 +1047,17 @@ type EventFilter struct {
 func (m *Manager) Events(f EventFilter) ([]Event, int, error) {
 	m.expire()
 	where, args := []string{"1=1"}, []any{}
-	if f.Query != "" {
-		where, args = append(where, "(ip LIKE ? OR reason LIKE ?)"), append(args, "%"+f.Query+"%", "%"+f.Query+"%")
+	if q := strings.TrimSpace(f.Query); q != "" {
+		if c, err := ParseAddr(q); err == nil && !strings.Contains(c, "/") {
+			// A whole address: its events by the index, not a text scan of
+			// every event (the reason does not name other addresses).
+			where, args = append(where, "ip = ?"), append(args, c)
+		} else {
+			where, args = append(where, "(ip LIKE ? OR reason LIKE ?)"), append(args, "%"+q+"%", "%"+q+"%")
+		}
+	}
+	if f.IP != "" {
+		where, args = append(where, "ip = ?"), append(args, f.IP)
 	}
 	if f.Status != "" {
 		where, args = append(where, "status = ?"), append(args, f.Status)
