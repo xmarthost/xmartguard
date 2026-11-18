@@ -150,9 +150,9 @@ func (c *Counter) Reset(ip string) {
 // RunBruteForce watches login logs and temp-bans repeat offenders.
 func (m *Manager) RunBruteForce(ctx context.Context) {
 	counter := &Counter{}
-	// Failures on mailboxes that exist (wrong or old passwords), counted
+	// Failures on one mailbox that exists (an old password), counted
 	// apart: a ban made of these only is not reported to the IPDB.
-	ownBoxes := &Counter{}
+	own := newOwnMailbox()
 	type hit struct {
 		rule LogRule
 		line string
@@ -208,17 +208,16 @@ func (m *Manager) RunBruteForce(ctx context.Context) {
 			}
 			window := time.Duration(cfg.BFWindowMinutes) * time.Minute
 			n := counter.Hit(ip, window)
-			own := 0
-			if mailService(h.rule.Service) && MailboxExists(mailLoginUser(h.line)) {
-				own = ownBoxes.Hit(ip, window)
-			} else {
-				ownBoxes.Reset(ip) // one attempt on another user: an attack
+			user := ""
+			if mailService(h.rule.Service) {
+				user = mailLoginUser(h.line)
 			}
+			ownN := own.failure(ip, user, window)
 			if n >= cfg.BFThreshold {
 				counter.Reset(ip)
-				ownBoxes.Reset(ip)
+				own.reset(ip)
 				reason := fmt.Sprintf("%d failed %s logins in %d min", n, h.rule.Service, cfg.BFWindowMinutes)
-				if own >= n {
+				if ownN >= n {
 					m.AutoBan(ip, reason+" (an existing mailbox: wrong password, not reported to the IPDB)", SourceMailPassword)
 				} else {
 					m.AutoBan(ip, reason, "bruteforce")

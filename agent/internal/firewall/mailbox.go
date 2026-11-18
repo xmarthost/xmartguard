@@ -135,3 +135,67 @@ func (mb *mailboxes) exists(user string) bool {
 
 // MailboxExists reports a mail user of this server.
 func MailboxExists(user string) bool { return mailboxCache.exists(user) }
+
+// ownMailbox counts an address's failures while they are all on one
+// mailbox that exists: what a mail app with an old password does. The
+// local ban is the same either way (same threshold, same time); only the
+// fleet report is left out. Anything else counts as an attack and is
+// reported as before: a user that does not exist, a second mailbox (a
+// password spray over the server's addresses), a failure on another
+// service, or a line without a user name.
+type ownMailbox struct {
+	count Counter
+	mu    sync.Mutex
+	last  map[string]ownSeen
+	exist func(string) bool
+	now   func() time.Time
+}
+
+// ownSeen: the mailbox an address failed on ("" after an attack sign) and when.
+type ownSeen struct {
+	user string
+	at   time.Time
+}
+
+func newOwnMailbox() *ownMailbox {
+	o := &ownMailbox{last: map[string]ownSeen{}, exist: MailboxExists, now: time.Now}
+	o.count.Now = func() time.Time { return o.now() }
+	return o
+}
+
+// failure records one failed login (user "" for a non-mail service or a
+// line without a user) and returns how many failures of the address in the
+// window were all on its one existing mailbox (0 once anything else was
+// seen in the window).
+func (o *ownMailbox) failure(ip, user string, window time.Duration) int {
+	now := o.now()
+	o.mu.Lock()
+	prev, seen := o.last[ip]
+	if seen && now.Sub(prev.at) > window {
+		seen = false // the window passed: start again
+	}
+	attack := user == "" || (seen && prev.user != user)
+	o.mu.Unlock()
+	if !attack && !o.exist(user) {
+		attack = true
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if len(o.last) > 50000 {
+		o.last = map[string]ownSeen{}
+	}
+	if attack {
+		o.count.Reset(ip)
+		o.last[ip] = ownSeen{"", now}
+		return 0
+	}
+	o.last[ip] = ownSeen{user, now}
+	return o.count.Hit(ip, window)
+}
+
+func (o *ownMailbox) reset(ip string) {
+	o.count.Reset(ip)
+	o.mu.Lock()
+	delete(o.last, ip)
+	o.mu.Unlock()
+}

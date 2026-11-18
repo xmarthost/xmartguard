@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.83** (see `VERSION`).
+- Current release: **0.24.84** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,18 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.84: mail protection kept with the 0.24.83 change**
+  (2026-11-18, owner: "mail wala dekh lena uski protection bhi kharab nahi
+  honi chahiye"). The ban on the server never changed (same jails,
+  threshold, time). What 0.24.83 left out of the fleet report is now
+  narrower: only failures that are all on ONE existing mailbox from that
+  address in the window (`ownMailbox`, mailbox.go) — a mail app with an old
+  password. A second mailbox (password spray over the server's addresses),
+  a user that does not exist, a failure on another service or a line
+  without a user name makes the ban a normal `bruteforce` one, reported
+  as before (the sign lasts the window). Exim relay abuse and protocol
+  abuse are not mail logins and are always reported. Test
+  TestOwnMailboxOnlyOneExistingMailbox (also with -race).
 - **Release 0.24.83: customers' own addresses no longer listed on the
   fleet IPDB; fast Check IP** (2026-11-18, owner). Two customers in Qatar
   (78.101.151.120, 89.211.224.34) were blocked fleet-wide: their mail apps

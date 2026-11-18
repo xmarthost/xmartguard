@@ -118,3 +118,40 @@ func TestCheckIPFastOnLargeIPDB(t *testing.T) {
 		t.Fatalf("event search by address: %d of %d", len(evs), total)
 	}
 }
+
+// The mail protection stays: the ban on the server is the same either way;
+// only one mailbox's old password is kept from the fleet. A second
+// mailbox, an unknown user, another service or a line without a user is
+// an attack and is reported as before.
+func TestOwnMailboxOnlyOneExistingMailbox(t *testing.T) {
+	now := time.Unix(1794990000, 0)
+	o := newOwnMailbox()
+	o.now = func() time.Time { return now }
+	o.exist = func(u string) bool { return u == "info@shop.example.com" || u == "sales@shop.example.com" }
+	w := 10 * time.Minute
+	// An old password in the customer's mail app: 5 of 5 on one mailbox.
+	for i := 1; i <= 5; i++ {
+		if got := o.failure("78.101.151.120", "info@shop.example.com", w); got != i {
+			t.Fatalf("own failure %d counted %d", i, got)
+		}
+	}
+	// A spray over two real mailboxes: an attack from then on in the window.
+	o.failure("198.51.100.7", "info@shop.example.com", w)
+	if o.failure("198.51.100.7", "sales@shop.example.com", w) != 0 || o.failure("198.51.100.7", "info@shop.example.com", w) != 0 {
+		t.Fatal("two mailboxes counted as an old password")
+	}
+	// Unknown users, other services, lines without a user.
+	for _, u := range []string{"admin@shop.example.com", ""} {
+		if o.failure("198.51.100.8", u, w) != 0 {
+			t.Fatalf("%q counted as own", u)
+		}
+	}
+	if o.failure("198.51.100.8", "info@shop.example.com", w) != 0 {
+		t.Fatal("own counting after an attack sign in the window")
+	}
+	// The window passes: the address starts again.
+	now = now.Add(11 * time.Minute)
+	if o.failure("198.51.100.8", "info@shop.example.com", w) != 1 {
+		t.Fatal("did not start again after the window")
+	}
+}
