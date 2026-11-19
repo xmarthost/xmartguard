@@ -124,7 +124,7 @@ var benignIframeHosts = []string{"googletagmanager.com", "google.com", "gstatic.
 // DBRulesVersion changes when the database rules change in a way that
 // drops earlier detections: the next scan runs at once and marks what is no
 // longer found as a false positive ("cleared"), not as cleaned.
-const DBRulesVersion = "3"
+const DBRulesVersion = "4"
 
 // Options that hold plugin data or documentation, never page output
 // (Freemius keeps the plugins' descriptions, with example HTML, in fs_accounts).
@@ -245,6 +245,13 @@ func ScanValueDetail(v string) Detail {
 	// automatically (the whole value is the page).
 	if i := strings.Index(strings.ToLower(v), "<script"); i >= 0 && scanner.ClickFixPage([]byte(v)) {
 		return Detail{"DB.Phishing.ClickFix.FakeVerification", "phishing", snippetAround(v, []int{i, min(len(v), i+200)})}
+	}
+	// A fake "Security Check" behind a CAPTCHA that sends the visitor on to
+	// an outside sign-in page, kept as a WordPress template or post
+	// (business800, raifainternational.com /sp/ and /rp/, 2026-11-18: a
+	// "Blog Home" wp_template replaced the home page).
+	if i := strings.Index(strings.ToLower(v), "data-callback"); i >= 0 && scanner.CaptchaGatePage([]byte(v)) {
+		return Detail{"DB.Phishing.CaptchaGate", "phishing", snippetAround(v, []int{max(0, i-100), min(len(v), i+200)})}
 	}
 	if loc := rePHPOpen.FindStringIndex(v); loc != nil {
 		// Only what is inside PHP tags is PHP: the HTML and JavaScript of a

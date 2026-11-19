@@ -239,3 +239,22 @@ func TestPluginWatchLookupsFailed(t *testing.T) {
 		t.Error("a normal listing seen as a failed lookup")
 	}
 }
+
+// business800, raifainternational.com /sp/ and /rp/ (2026-11-18): a
+// "Blog Home" wp_template held a fake "Security Check" behind Turnstile
+// that sends the visitor on to an outside sign-in page. Inert shape.
+func TestDBCaptchaGateTemplate(t *testing.T) {
+	v := `<!-- wp:html --><!DOCTYPE html><html><head><title>Security Check</title></head><body>
+<h1>Security Check</h1><p>Please complete the challenge below to confirm you're human and continue.</p>
+<div class="cf-turnstile" data-sitekey="0x4AAAAAAAexample" data-callback="onSuccess"></div>
+<script>const NEXT_URL = 'https://signin.example.invalid/x';
+function onSuccess(t){ window.open(NEXT_URL, '_blank'); }</script></body></html><!-- /wp:html -->`
+	d := ScanValueDetail(v)
+	if d.Signature != "DB.Phishing.CaptchaGate" || d.Category != "phishing" || d.Snippet == "" {
+		t.Fatalf("%+v", d)
+	}
+	// A comment form with Turnstile in a post stays clean.
+	if d := ScanValueDetail(`<form><div class="cf-turnstile" data-sitekey="x" data-callback="cb"></div></form><script>function cb(){document.forms[0].submit()}</script>`); d.Signature != "" {
+		t.Fatalf("form: %+v", d)
+	}
+}

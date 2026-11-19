@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.84** (see `VERSION`).
+- Current release: **0.24.85** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,42 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.85: phishing kits from two abuse reports** (2026-11-19,
+  owner: "xPGuard ne koi action nahi liya na he file pakri"). Evidence:
+  scratchpad only, never committed (bot token, URLs).
+  1. business800, raifainternation (raifainternational.com /sp/, /rp/):
+     two WordPress installs (9 and 17 Nov) whose "Blog Home" wp_template
+     (database, post ID 7) was a fake "Security Check" behind Cloudflare
+     Turnstile; the callback opens an outside fake Microsoft sign-in. The
+     files were clean WordPress; the DB scan knew only injected scripts,
+     hidden iframes, PHP and ClickFix. Now `scanner.CaptchaGatePage`: a
+     turnstile/recaptcha/hcaptcha widget with data-callback + "security
+     check / confirm you're human / checking your browser" wording + the
+     script sending the visitor to an absolute outside URL (directly or
+     through a const). Files (.html/.htm/.php): `Phishing.CaptchaGate`; DB
+     rows: `DB.Phishing.CaptchaGate`. DBRulesVersion 3 -> 4 so every
+     WordPress database is scanned again at once. (The `# xpguard-wp-cron`
+     lines in their summary are our own wp-cron entries, not the
+     attacker's.)
+  2. superfast, cheaptic (prh-asiakas.cheapticketo.com): saved prh.fi page
+     posting to ./api/send.php, which sends name, birth date, e-mail, bank,
+     IBAN and business id to a Telegram bot. `phishBackend` needed card,
+     CVV, PIN-type words plus the visitor's address. New
+     `phishIdentityBackend`: telegram.org/bot + request data + three kinds
+     of identity/banking detail, one of them banking (IBAN, bank, sort
+     code, routing, account/card number, CVV, SSN) ->
+     `Phishing.Collector.TelegramIdentity`. Order and contact forms and
+     login-code plugins sent to Telegram ask for none. The page next to it:
+     `reKitPost` also follows "./api/send.php" (one folder down).
+  3. Same account: `<?php header('Location: https://login.<x>.live/<token>');
+     exit(); ?>` -> `Phishing.Redirect.LoginLure` (under 600 bytes, only a
+     redirect to login/signin/sso/auth/account/secure/verify/webmail/
+     outlook/office... host on a throwaway TLD with a token path).
+  Tests: scanner TestFleetPhishingGateAndIdentityKit (with clean cases),
+  cms TestDBCaptchaGateTemplate; checked against the real samples in the
+  scratchpad (both templates and 15 of 16 template rows in the dumps; the
+  16th is a cut-off revision without the widget callback).
+  Files already on servers with old mtimes are only found by a full scan.
 - **Release 0.24.84: mail protection kept with the 0.24.83 change**
   (2026-11-18, owner: "mail wala dekh lena uski protection bhi kharab nahi
   honi chahiye"). The ban on the server never changed (same jails,

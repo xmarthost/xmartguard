@@ -51,7 +51,8 @@ var (
 	// What a kit asks a victim for (English and Spanish).
 	reSecretWord = regexp.MustCompile(`(?i)\b(?:cvv|cvc|clave|clv|otp|sms|codigo|pin|tarjeta|card_?number|password|contrase(?:n|ñ)a)\b`)
 	// A script a page names (its form's action, a fetch() or a variable).
-	reKitPost = regexp.MustCompile(`['"]([A-Za-z0-9_-]{1,40}\.php)(?:\?[^'"]{0,80})?['"]`)
+	// (Also one folder down, "./api/send.php": superfast, 2026-11-18.)
+	reKitPost = regexp.MustCompile(`['"](?:\./)?((?:[A-Za-z0-9_-]{1,40}/)?[A-Za-z0-9_-]{1,40}\.php)(?:\?[^'"]{0,80})?['"]`)
 
 	reGambling = regexp.MustCompile(`(?i)\b(?:online casinos?|casinos?|free spins|no deposit|deposit bonus|welcome bonus|slots?|betting|bookmakers?|gamstop|sportsbook|roulette|blackjack|jackpots?|wagering)\b`)
 	// An element hidden from visitors by its own style (shown to search
@@ -113,6 +114,12 @@ func kitFamilies(ext string, content []byte) *Detection {
 		if phishBackend(content, low) {
 			return &Detection{CatVirus, "Phishing.Collector.Telegram"}
 		}
+		if phishIdentityBackend(content, low) {
+			return &Detection{CatVirus, "Phishing.Collector.TelegramIdentity"}
+		}
+		if LoginRedirectLure(content) {
+			return &Detection{CatVirus, "Phishing.Redirect.LoginLure"}
+		}
 		// The plugin upload campaign (plugininject.go).
 		if d := pluginInjectors(content, has); d != nil {
 			return d
@@ -121,6 +128,9 @@ func kitFamilies(ext string, content []byte) *Detection {
 	if ext == ".html" || ext == ".htm" || ext == ".php" {
 		if hiddenGambling(content, low) {
 			return &Detection{CatVirus, "HTML.SEOSpam.HiddenGambling"}
+		}
+		if has("data-callback") && CaptchaGatePage(content) {
+			return &Detection{CatVirus, "Phishing.CaptchaGate"}
 		}
 	}
 	// The ClickFix kit (clickfix.go).
@@ -197,8 +207,11 @@ func kitByPlace(path, ext string, content []byte) *Detection {
 					continue
 				}
 				seen[name] = true
-				if b, err := readSmall(filepath.Join(filepath.Dir(path), name)); err == nil && phishBackend(b, lowerASCII(b)) && reSecretWord.Match(content) {
-					return &Detection{CatVirus, "Phishing.KitPage"}
+				if b, err := readSmall(filepath.Join(filepath.Dir(path), name)); err == nil {
+					lb := lowerASCII(b)
+					if (phishBackend(b, lb) && reSecretWord.Match(content)) || (phishIdentityBackend(b, lb) && reIdentityWord.Match(content)) {
+						return &Detection{CatVirus, "Phishing.KitPage"}
+					}
 				}
 			}
 		}
