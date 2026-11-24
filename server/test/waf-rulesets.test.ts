@@ -285,3 +285,24 @@ describe('method override', () => {
     expect((await admin.req('POST', '/api/waf/rulesets', config({ remote: [] }), { 'x-http-method-override': 'GET' })).status).toBe(404);
   });
 });
+
+// 2026-11-24: CRS 4.31 reached every server the hour it came out and its
+// new method-list format refused every request until the agents were
+// updated. "latest" now moves to a release only after it has been out for
+// CRS_SETTLE_DAYS; a version chosen by name is used at once.
+describe('CRS releases settle before "latest" uses them', () => {
+  it('keeps the settled release while a new one is days old', async () => {
+    const { CRSService, CRS_SETTLE_DAYS } = await import('../src/waf/rulesets.js');
+    const svc = new CRSService(h.pool, h.cfg, h.app.log);
+    await h.pool.query("DELETE FROM waf_crs WHERE version IN ('9.0.0', '9.1.0')");
+    await h.pool.query(
+      `INSERT INTO waf_crs (version, files, size, source, published) VALUES
+       ('9.0.0', '{}', 0, 'test', now() - interval '60 days'), ('9.1.0', '{}', 0, 'test', now() - interval '1 day')`,
+    );
+    expect(await svc.resolve('latest')).toBe('9.0.0');
+    expect(await svc.resolve('9.1.0')).toBe('9.1.0');
+    await h.pool.query(`UPDATE waf_crs SET published = now() - make_interval(days => $1 + 1) WHERE version = '9.1.0'`, [CRS_SETTLE_DAYS]);
+    expect(await svc.resolve('latest')).toBe('9.1.0');
+    await h.pool.query("DELETE FROM waf_crs WHERE version IN ('9.0.0', '9.1.0')");
+  });
+});

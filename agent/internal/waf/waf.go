@@ -624,6 +624,17 @@ func (m *Manager) apply(mode applyMode) error {
 		if !r.OK {
 			m.Log.Warn("WAF self-test failed", "detail", r.Detail)
 		}
+		// A CRS release refusing normal requests is left out at once (one
+		// more load), not kept blocking and banning every visitor.
+		if r.CleanRefused && crsActive {
+			for _, s := range states {
+				if s.ID == "owasp_crs" && s.Version != "" && m.crsRefused() != s.Version {
+					m.Log.Error("OWASP CRS refused a normal page request; turned off on this server until the version changes", "version", s.Version)
+					m.setCRSRefused(s.Version)
+					return m.apply(mode)
+				}
+			}
+		}
 	}
 	// What this engine skips or does differently, with the reasons.
 	if err == nil && !m.NoSelfTest && t.ModSec && t.IncludeFile != "" && (cfg.Enabled || extra != "") {

@@ -923,4 +923,15 @@ DELETE FROM ipdb_reports WHERE ip IN ('78.101.151.120', '89.211.224.34');
 DELETE FROM ipdb_entries WHERE cidr IN ('78.101.151.120/32', '89.211.224.34/32') AND source <> 'manual';
 `,
   },
+  {
+    version: '040_crs431_false_bans',
+    sql: `
+-- OWASP CRS 4.31 (2026-11-24) refused every request while agents still
+-- wrote the old method list (rule 911100): real visitors were banned for
+-- "15 WAF blocked" and those bans reported. The WAF ban reports of those
+-- days go, and what they listed is built again from the rest.
+DELETE FROM ipdb_reports WHERE source = 'waf' AND created_at >= '2026-11-23 00:00:00+00' AND created_at < '2026-11-26 00:00:00+00';
+DELETE FROM ipdb_entries WHERE source = 'community' AND first_seen >= '2026-11-23 00:00:00+00';
+`,
+  },
 ];

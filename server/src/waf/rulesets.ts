@@ -176,6 +176,9 @@ interface Release {
 }
 
 /** Downloads OWASP CRS releases from the official repository for the agents. */
+/** Days a new OWASP CRS release is out before "latest" moves to it. */
+export const CRS_SETTLE_DAYS = 7;
+
 export class CRSService {
   private timer: NodeJS.Timeout | null = null;
   lastError = '';
@@ -222,11 +225,13 @@ export class CRSService {
       this.lastError = (err as Error).message;
       throw err;
     }
-    // Keep the three newest releases plus pinned ones.
+    // Keep the three newest releases plus pinned ones and the one "latest"
+    // stands for (it may be older while a new release settles).
+    const settled = await this.resolve('latest');
     await this.pool.query(
       `DELETE FROM waf_crs WHERE version NOT IN (SELECT version FROM waf_crs ORDER BY published DESC NULLS LAST, fetched_at DESC LIMIT 3)
          AND version <> ALL($1::text[])`,
-      [want.filter((w) => w !== 'latest')],
+      [[...want.filter((w) => w !== 'latest'), ...(settled ? [settled] : [])]],
     );
     return { versions: got };
   }
@@ -270,12 +275,25 @@ export class CRSService {
     return version;
   }
 
-  /** The stored release a configuration uses ("latest" = newest stored). */
+  /**
+   * The stored release a configuration uses. "latest" is the newest release
+   * out for CRS_SETTLE_DAYS (the newest stored when none is): a new release
+   * reached every server the hour it came out, and CRS 4.31 changed the
+   * format of its method list, so every request of every visitor was
+   * refused until the agents were updated (2026-11-24). A version chosen by
+   * name is used at once.
+   */
   async resolve(which: string): Promise<string | null> {
-    const { rows } =
-      which === 'latest'
-        ? await this.pool.query('SELECT version FROM waf_crs ORDER BY published DESC NULLS LAST, fetched_at DESC LIMIT 1')
-        : await this.pool.query('SELECT version FROM waf_crs WHERE version = $1', [which]);
+    if (which !== 'latest') {
+      const { rows } = await this.pool.query('SELECT version FROM waf_crs WHERE version = $1', [which]);
+      return rows[0]?.version ?? null;
+    }
+    const { rows } = await this.pool.query(
+      `SELECT version FROM waf_crs
+        ORDER BY (published IS NOT NULL AND published <= now() - make_interval(days => $1)) DESC, published DESC NULLS LAST, fetched_at DESC
+        LIMIT 1`,
+      [CRS_SETTLE_DAYS],
+    );
     return rows[0]?.version ?? null;
   }
 

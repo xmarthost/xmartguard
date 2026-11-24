@@ -51,6 +51,9 @@ type SelfTest struct {
 	// Multipart: which parts of an upload form the engine shows to rules
 	// ("seen" or "not seen"; multipartProbes).
 	Multipart map[string]string `json:"multipart,omitempty"`
+	// CleanRefused: OWASP CRS refused a normal page request (a GET of a
+	// stylesheet): the release or its setup is broken for this engine.
+	CleanRefused bool `json:"clean_refused,omitempty"`
 }
 
 // isSelfTest reports whether an event came from the agent's own check:
@@ -298,6 +301,14 @@ func runSelfTest(crs bool, captchaURL string, wait time.Duration) SelfTest {
 			st.CRS = fmt.Sprintf("OWASP CRS did not block a test XSS request (HTTP %d); check the paranoia level and anomaly threshold", code)
 		}
 		if st.CRS == "blocked" {
+			// A normal request must still pass: CRS 4.31 refused every GET
+			// with the old method list (2026-11-24) while the attack test
+			// above was blocked as expected.
+			if code, loc, err := probeLoc(crsTestPath + "/clean/style.css?v=1"); err == nil && (code == 403 || code == 406 || (code >= 300 && code < 400 && captchaURL != "" && strings.HasPrefix(loc, captchaURL))) {
+				st.CleanRefused = true
+				st.CRS = fmt.Sprintf("OWASP CRS refused a normal page request (HTTP %d for a stylesheet): every visitor would be blocked", code)
+				return st
+			}
 			st.Lifts = liftChecks()
 			st.Ways = wayChecks()
 			st.Scores = scoreChecks()

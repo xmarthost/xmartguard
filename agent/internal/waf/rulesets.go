@@ -244,6 +244,10 @@ func (m *Manager) extras(t Target) (string, map[string]string, []RuleSetState) {
 		crs.State, crs.Detail = "skipped", "already loaded by "+systemCRS(t)+" on this server"
 	case !m.CRSInstalled(rs.CRS.Version):
 		crs.State, crs.Detail = "error", "the rule files have not been downloaded from the portal yet"
+	case m.crsRefused() == rs.CRS.Version:
+		// The self-test saw this release refuse a normal page request:
+		// left out on this server until the version changes (crsclean.go).
+		crs.State, crs.Detail = "error", "turned off on this server: OWASP CRS "+rs.CRS.Version+" refused a normal page request in the self-test (every visitor would be blocked); it is used again with the next CRS release or agent update"
 	default:
 		pl := clampInt(rs.CRS.Paranoia, 1, 4, 1)
 		in := m.crsThreshold(rs.CRS)

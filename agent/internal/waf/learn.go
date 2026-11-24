@@ -137,8 +137,19 @@ func learnNeed(rule int, path string) (ips, nets int, ok bool) {
 // learnable are the CRS rules a false positive may be learned for: the
 // method, protocol and attack rules, not the scanner or score rules.
 func learnable(id int) bool {
+	// 911100 (method not allowed) is the method policy itself, not a
+	// false positive of one page: a broken policy (the CRS 4.31 list
+	// format, 2026-11-24) made it hit every request and taught hundreds of
+	// per-path exclusions. A site that needs another method gets an
+	// administrator's exclusion.
+	if id == idMethodPolicy {
+		return false
+	}
 	return id >= 911000 && id < 945000 && !(id >= 913000 && id < 914000)
 }
+
+// idMethodPolicy is CRS's method enforcement rule.
+const idMethodPolicy = 911100
 
 // ipList checks addresses against exact addresses and networks.
 type ipList struct {
@@ -260,9 +271,14 @@ func (m *Manager) Learn(now int64) (bool, error) {
 	}
 	list = keep
 	// Learned under older, looser limits: dropped (whole-website attack
-	// rules, probe paths, too few visitors).
+	// rules, probe paths, too few visitors), and what the method policy
+	// taught (not learnable any more) unless an administrator accepted it.
 	keep = list[:0]
 	for _, e := range list {
+		if e.Rule == idMethodPolicy && !e.Accepted && e.State != "rejected" {
+			changed = changed || e.State == "active"
+			continue
+		}
 		if e.State != "rejected" {
 			if ips, _, ok := learnNeed(e.Rule, e.Path); !ok || e.IPs < ips {
 				changed = changed || e.State == "active"

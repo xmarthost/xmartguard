@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.85** (see `VERSION`).
+- Current release: **0.24.86** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,43 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.86: OWASP CRS 4.31 refused every request; CAPTCHA solvers
+  banned again** (2026-11-24, owner: many customers report "I'm not a
+  robot" then an error). captcha_events: most refusals "attacked after
+  solving the CAPTCHA and stays banned"; fw.check: "15 WAF blocked" sent
+  the visitor to the CAPTCHA, then 12-30 s after solving "15 WAF blocked
+  (after a solved CAPTCHA)" = hard ban. WAF events: rule 911100 "Method
+  is not allowed by policy" on plain GETs of CSS/JS/images (44,000 in 4 h
+  on business600, none before). Cause: the portal's "latest" moved the
+  fleet to CRS 4.31.0, whose 911100 captures the method as "|GET|" and
+  compares it with tx.allowed_methods, now "|GET| |HEAD| ..."; xPGuard's
+  900200 still wrote "GET HEAD POST ..." (4.30 form), so every request
+  scored. (Also 4.31: allowed_http_versions in the same form; we do not set
+  it.) Fixes:
+  1. `AllowedMethods` = "|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH|
+     |DELETE|": matches both rule forms (older CRS checks the bare method by
+     substring). TestAllowedMethodsBothCRSForms (XG_CRS_DIR checks the
+     release's own default form).
+  2. Self-test: after the CRS attack test is blocked, a normal GET of a
+     stylesheet must pass (`CleanRefused`); if CRS refuses it, that CRS
+     version is left out on this server (kv `waf_crs_refused`
+     "version@agentversion", state error with the reason) and the rules are
+     loaded again without it: one more load instead of every visitor
+     blocked. Cleared by another CRS version or an agent update.
+  3. 911100 is no longer learnable (it is the method policy; the outage
+     taught hundreds of per-path "suggested" exclusions); non-accepted
+     learned 911100 entries are dropped. TestMethodPolicyNotLearned.
+  4. Portal: "latest" = newest release out for `CRS_SETTLE_DAYS` (7);
+     a version chosen by name is used at once; the settled one is kept
+     when old releases are pruned. waf-rulesets test.
+  5. Portal migration 040: WAF ban reports of 2026-11-23..25 and community
+     entries first seen since 2026-11-23 go (rebuilt from the rest).
+  Active bans of the incident expire on their own (ban time). Also seen
+  in the CAPTCHA log: "ALTCHA daily limit" (visitors solving again and
+  again because of the bans) and "agent disconnected" at 10:48:07 (an
+  agent restart). Pre-existing, not touched: TestFamilyRemoveSetupRealCRS
+  fails with XG_CRS_DIR on 4.30 and 4.31 alike (id 7700981 outside its
+  range); agent-update portal test (needs GitHub).
 - **Release 0.24.85: phishing kits from two abuse reports** (2026-11-19,
   owner: "xPGuard ne koi action nahi liya na he file pakri"). Evidence:
   scratchpad only, never committed (bot token, URLs).

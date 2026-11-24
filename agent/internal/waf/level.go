@@ -242,8 +242,15 @@ func sessionPost() string {
 		fmt.Sprintf(`  SecRule TX:xss_score "@ge %d" "t:none"`, sessionXSSCap) + "\n"
 }
 
-// AllowedMethods are the HTTP methods the OWASP CRS lets through.
-const AllowedMethods = "GET HEAD POST OPTIONS PUT PATCH DELETE"
+// AllowedMethods are the HTTP methods the OWASP CRS lets through, in the
+// "|METHOD|" form. CRS 4.31 compares "|GET|" with this list (rule 911100
+// now captures the method into tx.request_method); the plain "GET HEAD"
+// form of 4.30 and earlier refused every request, GET included, once the
+// portal moved the fleet to 4.31 (2026-11-24: 44,000 refusals in four
+// hours on one server, visitors banned right after solving the CAPTCHA).
+// Older CRS compares the bare method by substring, which this form also
+// matches.
+const AllowedMethods = "|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|"
 
 // AllowedContentTypes is CRS 4's list with what browsers and APIs send in
 // normal use: text/plain (sendBeacon, fetch with a string body),
