@@ -242,15 +242,16 @@ func sessionPost() string {
 		fmt.Sprintf(`  SecRule TX:xss_score "@ge %d" "t:none"`, sessionXSSCap) + "\n"
 }
 
-// AllowedMethods are the HTTP methods the OWASP CRS lets through, in the
-// "|METHOD|" form. CRS 4.31 compares "|GET|" with this list (rule 911100
-// now captures the method into tx.request_method); the plain "GET HEAD"
-// form of 4.30 and earlier refused every request, GET included, once the
-// portal moved the fleet to 4.31 (2026-11-24: 44,000 refusals in four
-// hours on one server, visitors banned right after solving the CAPTCHA).
-// Older CRS compares the bare method by substring, which this form also
-// matches.
-const AllowedMethods = "|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|"
+// AllowedMethods are the HTTP methods the OWASP CRS lets through, in both
+// forms. CRS 4.31 compares "|GET|" with this list (rule 911100 captures
+// the method into tx.request_method); 4.30 and earlier compare the bare
+// "GET". LiteSpeed's engine matches @within against whole space-separated
+// words, not substrings: the 4.30 form alone refused every request on
+// 4.31 (2026-11-24: 44,000 refusals in four hours on one server, visitors
+// banned right after solving the CAPTCHA), and the 4.31 form alone refused
+// every request on 4.30 (0.24.86's self-test turned CRS off on three
+// servers). Each method is listed both ways.
+const AllowedMethods = "GET HEAD POST OPTIONS PUT PATCH DELETE |GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|"
 
 // AllowedContentTypes is CRS 4's list with what browsers and APIs send in
 // normal use: text/plain (sendBeacon, fetch with a string body),

@@ -220,7 +220,12 @@ func liftChecks() map[string]string {
 }
 
 // probeLoc also returns the redirect target of a 3xx answer.
-func probeLoc(path string) (int, string, error) {
+func probeLoc(path string) (int, string, error) { return probeLocHost(path, "", "") }
+
+// probeLocHost asks with another Host header and Accept (the normal-request
+// check: a browser names a site, not 127.0.0.1, which CRS rule 920350
+// scores).
+func probeLocHost(path, host, accept string) (int, string, error) {
 	c := &http.Client{
 		Timeout: 10 * time.Second,
 		Transport: &http.Transport{
@@ -237,6 +242,12 @@ func probeLoc(path string) (int, string, error) {
 		}
 		req.Header.Set("User-Agent", "Mozilla/5.0 (xPGuard WAF self-test)")
 		req.Header.Set(probeHeader, currentProbeKey())
+		if host != "" {
+			req.Host = host
+		}
+		if accept != "" {
+			req.Header.Set("Accept", accept)
+		}
 		res, err := c.Do(req)
 		if err != nil {
 			last = err
@@ -304,7 +315,7 @@ func runSelfTest(crs bool, captchaURL string, wait time.Duration) SelfTest {
 			// A normal request must still pass: CRS 4.31 refused every GET
 			// with the old method list (2026-11-24) while the attack test
 			// above was blocked as expected.
-			if code, loc, err := probeLoc(crsTestPath + "/clean/style.css?v=1"); err == nil && (code == 403 || code == 406 || (code >= 300 && code < 400 && captchaURL != "" && strings.HasPrefix(loc, captchaURL))) {
+			if code, loc, err := probeLocHost(crsTestPath+"/clean/style.css?v=1", "localhost", "text/css,*/*;q=0.1"); err == nil && (code == 403 || code == 406 || (code >= 300 && code < 400 && captchaURL != "" && strings.HasPrefix(loc, captchaURL))) {
 				st.CleanRefused = true
 				st.CRS = fmt.Sprintf("OWASP CRS refused a normal page request (HTTP %d for a stylesheet): every visitor would be blocked", code)
 				return st

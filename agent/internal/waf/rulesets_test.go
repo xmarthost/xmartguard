@@ -127,7 +127,7 @@ func TestExtrasRenderCRSAndCustom(t *testing.T) {
 	}
 	// Apps' own APIs may update and delete (PUT/PATCH/DELETE); mail clients'
 	// Autodiscover requests pass.
-	if !strings.Contains(setup, "tx.allowed_methods=|GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|") || !strings.Contains(setup, "id:7700042,") {
+	if !strings.Contains(setup, "tx.allowed_methods=GET HEAD POST OPTIONS PUT PATCH DELETE |GET| |HEAD| |POST| |OPTIONS| |PUT| |PATCH| |DELETE|") || !strings.Contains(setup, "id:7700042,") {
 		t.Fatalf("setup: %s", setup)
 	}
 	if states[0].State != "active" || states[1].State != "active" {

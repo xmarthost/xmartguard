@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.86** (see `VERSION`).
+- Current release: **0.24.87** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,20 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.87: method list in both forms for LiteSpeed** (2026-11-24).
+  After 0.24.86, Fleet health showed business100, business500 and
+  business700: "OWASP CRS 4.30.0 refused a normal page request" (CRS
+  turned off). Their WAF log for the self-test's clean request: 911100 +
+  920350 (numeric Host). The portal's 7-day settle had moved them back to
+  4.30, and LiteSpeed's engine matches `@within` against whole
+  space-separated words, not substrings: 4.30 looks for "GET", which the
+  "|GET| ..." list of 0.24.86 does not hold as a word (and 4.31 looks for
+  "|GET|", which the old list did not). `AllowedMethods` now lists each
+  method both ways ("GET ... DELETE |GET| ... |DELETE|"); the test checks
+  word and substring matching. The clean check asks with Host "localhost"
+  and a stylesheet Accept header (920350 scores a numeric Host). The
+  refusal mark (`waf_crs_refused`, tied to the agent version) clears with
+  this update, so CRS is used again on those three servers.
 - **Release 0.24.86: OWASP CRS 4.31 refused every request; CAPTCHA solvers
   banned again** (2026-11-24, owner: many customers report "I'm not a
   robot" then an error). captcha_events: most refusals "attacked after

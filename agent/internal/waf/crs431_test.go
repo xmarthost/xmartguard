@@ -14,7 +14,15 @@ import (
 // refused, and visitors were banned right after solving the CAPTCHA. The
 // list must hold every allowed method for both forms of the rule.
 func TestAllowedMethodsBothCRSForms(t *testing.T) {
-	within := func(v, list string) bool { return strings.Contains(list, v) } // ModSecurity @within
+	// ModSecurity matches @within as a substring; LiteSpeed's engine as a
+	// whole space-separated word. Both must accept every allowed method.
+	within := func(v, list string) bool {
+		word := false
+		for _, w := range strings.Fields(list) {
+			word = word || w == v
+		}
+		return strings.Contains(list, v) && word
+	}
 	for _, m := range []string{"GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"} {
 		if !within(m, AllowedMethods) { // CRS 4.30 and older: REQUEST_METHOD "!@within %{tx.allowed_methods}"
 			t.Errorf("%s refused by the CRS 4.30 rule", m)
@@ -24,7 +32,7 @@ func TestAllowedMethodsBothCRSForms(t *testing.T) {
 		}
 	}
 	for _, m := range []string{"TRACE", "CONNECT", "PROPFIND", "TRACK"} {
-		if within("|"+m+"|", AllowedMethods) || within(m, AllowedMethods) {
+		if strings.Contains(AllowedMethods, m) {
 			t.Errorf("%s allowed", m)
 		}
 	}
