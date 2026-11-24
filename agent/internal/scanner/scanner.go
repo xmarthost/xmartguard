@@ -492,7 +492,7 @@ func (s *Scanner) checkFile(path string, info fs.FileInfo, cfg settings.Scanner)
 		if err != nil {
 			return nil, err
 		}
-		return s.contentVerdict(path, ext, content)
+		return s.cachedVerdict(path, ext, content)
 	}
 	// Known-bad hash lookup: only hash a file whose exact size matches an entry
 	// in our blocklist, so this stays cheap across a full scan.

@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.87** (see `VERSION`).
+- Current release: **0.24.88** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,26 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.88: realtime CPU, per-folder visibility, recheck of
+  detected findings** (2026-11-24, deep check of all servers). business300's
+  agent used ~96% CPU for about 95 realtime files/s (business200: 672
+  files/s at 8%): the same large scripts written again and again were fully
+  judged on every write. Realtime now remembers a clean verdict by
+  path + sha256 for an hour (`rtcache.go`, at most 100,000 entries, keyed by
+  the detection version and a rules generation that `SetClamDB`, the hash
+  database reload and the feed reload bump), so an unchanged file costs one
+  hash; any change of bytes or rules is judged in full. `agent.profile`
+  now lists `realtime_hot_folders` (the folders whose files took realtime
+  the most time during the profile) so a busy server can be explained.
+  `findings.recheck` / `recheck_apply` also take findings left "detected"
+  (never quarantined): superfast 9,290, business800 6,598 and business500
+  1,410 Mac `__MACOSX/._*.php` AppleDouble files reported as
+  PHP.Planted.HiddenFile on 2026-10-27/28 while that signature was paused.
+  The live file is read (skipped above 8 MB); a PHP.Planted finding whose
+  content is AppleDouble or inert PHP is released, other planted files
+  stay; apply marks a detected one a false positive (`clearFinding`) and
+  restores a quarantined one as before. Tests: rtcache_test.go,
+  TestRecheckDetectedAppleDouble. No WAF change, no web server reload.
 - **Release 0.24.87: method list in both forms for LiteSpeed** (2026-11-24).
   After 0.24.86, Fleet health showed business100, business500 and
   business700: "OWASP CRS 4.30.0 refused a normal page request" (CRS

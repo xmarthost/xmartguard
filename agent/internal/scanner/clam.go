@@ -11,7 +11,7 @@ import (
 var clamEngine atomic.Pointer[clamdb.Engine]
 
 // SetClamDB installs the loaded ClamAV-format signatures (nil = none).
-func SetClamDB(e *clamdb.Engine) { clamEngine.Store(e) }
+func SetClamDB(e *clamdb.Engine) { clamEngine.Store(e); RulesChanged() }
 
 // ClamDB returns the active ClamAV-format signatures (nil = none).
 func ClamDB() *clamdb.Engine { return clamEngine.Load() }

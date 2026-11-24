@@ -135,6 +135,7 @@ type Realtime struct {
 	work      chan string
 	trees     chan string // new folders to watch, off the event reader
 	scanned   atomic.Int64
+	hot       hotFolders // checking time per folder (rtcache.go)
 	overflow  atomic.Int64
 	events    atomic.Int64
 	// fan watches whole filesystems (fanotify.go); nil where unavailable.
@@ -541,7 +542,9 @@ func (r *Realtime) loop(ctx context.Context) {
 				case <-wctx.Done():
 					return
 				case p := <-r.work:
+					t0 := time.Now()
 					r.S.ScanFile(p)
+					r.hot.add(p, time.Since(t0))
 					r.scanned.Add(1)
 				}
 			}

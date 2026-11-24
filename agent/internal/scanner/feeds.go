@@ -142,6 +142,7 @@ func loadFeedHex() *matcher {
 // ReloadFeeds re-reads feed hashes and patterns after an update.
 func ReloadFeeds() {
 	feedPatterns.p.Store(loadFeedHex())
+	RulesChanged()
 	ReloadHashDB()
 }
 

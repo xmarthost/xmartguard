@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/pprof/profile"
 
+	"github.com/xmarthost/xmartguard/agent/internal/scanner"
 	"github.com/xmarthost/xmartguard/agent/internal/waf"
 )
 
@@ -60,6 +61,9 @@ type Activity struct {
 	LastSweepSec float64 `json:"realtime_last_sweep_seconds"`
 	Fanotify     bool    `json:"realtime_whole_filesystem"`
 	ScanRunning  bool    `json:"scan_running"`
+	// HotFolders: the folders whose files took realtime the most checking
+	// time during the profile (what keeps the scanner busy).
+	HotFolders []scanner.HotFolder `json:"realtime_hot_folders,omitempty"`
 }
 
 // ProfileLine is one area or function and its share of the sampled CPU.
@@ -112,6 +116,7 @@ func (a *Agent) cpuProfile(ctx context.Context, d time.Duration) (*ProfileReport
 	}
 	self0, kids0 := procTicks(os.Getpid()), childTicks()
 	waf0, rt0 := waf.LogLines.Load(), a.Realtime.Stats()
+	hot0 := a.Realtime.HotFolders()
 	t0 := time.Now()
 	select {
 	case <-ctx.Done():
@@ -121,6 +126,7 @@ func (a *Agent) cpuProfile(ctx context.Context, d time.Duration) (*ProfileReport
 	wall := time.Since(t0).Seconds()
 	self1, kids1 := procTicks(os.Getpid()), childTicks()
 	waf1, rt1 := waf.LogLines.Load(), a.Realtime.Stats()
+	hot1 := a.Realtime.HotFolders()
 	p, err := profile.Parse(&buf)
 	if err != nil {
 		return nil, err
@@ -135,6 +141,7 @@ func (a *Agent) cpuProfile(ctx context.Context, d time.Duration) (*ProfileReport
 		RTScanned: per(rt1.Scanned - rt0.Scanned), RTSwept: per(rt1.Swept - rt0.Swept),
 		Watches: rt1.Watches, Unwatched: rt1.Unwatched, LastSweepSec: rt1.SweepSecs, Fanotify: rt1.Fanotify,
 		ScanRunning: len(kids1) > 0,
+		HotFolders:  scanner.TopHotFolders(hot0, hot1, 10),
 	}
 	rep.Memory = memoryReport()
 	rep.Goroutines = runtime.NumGoroutine()

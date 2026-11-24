@@ -2771,3 +2771,29 @@ wp_remote_post("https://api.telegram.org/bot" . get_option('tg_token') . "/sendM
 		}
 	}
 }
+
+// superfast 9,290, business800 6,598, business500 1,410 (2026-11-24): Mac
+// "__MACOSX/._name.php" metadata files reported as PHP.Planted.HiddenFile
+// before the engine learned AppleDouble, left "detected" (never moved)
+// because the signature was paused. Recheck now judges detected findings
+// too, from the live file: the metadata file is released, a real hidden
+// PHP file in the same kind of place stays.
+func TestRecheckDetectedAppleDouble(t *testing.T) {
+	s := newScanner(t)
+	dir := t.TempDir()
+	mac := filepath.Join(dir, "__MACOSX", "app", "._Kernel.php")
+	real := filepath.Join(dir, "app", ".cache.php")
+	os.MkdirAll(filepath.Dir(mac), 0o755)
+	os.MkdirAll(filepath.Dir(real), 0o755)
+	os.WriteFile(mac, append([]byte{0, 5, 0x16, 7, 0, 2, 0, 0}, []byte("Mac OS X        ATTR")...), 0o644)
+	os.WriteFile(real, []byte("<?php $f = $_GET['f'] ?? ''; echo strlen($f);\n"), 0o644)
+	for i, p := range []string{mac, real} {
+		if _, err := s.DB.Exec(`INSERT INTO findings (id, source, path, owner, category, signature, status, qpath, created_at, updated_at) VALUES (?, 'scan', ?, 'u', 'suspicious', 'PHP.Planted.HiddenFile', 'detected', '', 1, 1)`, i+1, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep, err := s.Recheck(RecheckFilter{}, nil)
+	if err != nil || rep.Checked != 2 || rep.Still != 1 || len(rep.Clean) != 1 || rep.Clean[0].Path != mac || rep.Clean[0].Status != "detected" {
+		t.Fatalf("%+v %v", rep, err)
+	}
+}

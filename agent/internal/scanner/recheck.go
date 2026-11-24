@@ -8,12 +8,14 @@ import (
 	"strings"
 )
 
-// RecheckItem is a quarantined script the current engine no longer flags.
+// RecheckItem is a quarantined or detected script the current engine no
+// longer flags.
 type RecheckItem struct {
 	ID        int64  `json:"id"`
 	Path      string `json:"path"`
 	Owner     string `json:"owner"`
 	Signature string `json:"signature"`
+	Status    string `json:"status"` // quarantined or detected
 }
 
 // RecheckReport: how many quarantined scripts were judged again and which
@@ -46,7 +48,12 @@ func (s *Scanner) Recheck(f RecheckFilter, keep func(sha string) bool) (RecheckR
 	if limit <= 0 || limit > 5000 {
 		limit = 500
 	}
-	q := `SELECT id, path, owner, signature, qpath FROM findings WHERE status = 'quarantined' AND qpath != '' AND qpath NOT LIKE 'link:%'`
+	// Also the detected ones (reported, never moved): a signature paused
+	// for quarantining too many files left thousands of them behind
+	// (superfast 9,290, business800 6,598, business500 1,410 Mac
+	// "__MACOSX/._*.php" metadata files since 2026-10-27), which nothing
+	// could judge again (2026-11-24).
+	q := `SELECT id, path, owner, signature, qpath, status FROM findings WHERE ((status = 'quarantined' AND qpath != '' AND qpath NOT LIKE 'link:%') OR status = 'detected')`
 	args := []any{}
 	if f.Signature != "" {
 		q += ` AND signature = ?`
@@ -75,7 +82,7 @@ func (s *Scanner) Recheck(f RecheckFilter, keep func(sha string) bool) (RecheckR
 			RecheckItem
 			qpath string
 		}
-		if rows.Scan(&it.ID, &it.Path, &it.Owner, &it.Signature, &it.qpath) == nil {
+		if rows.Scan(&it.ID, &it.Path, &it.Owner, &it.Signature, &it.qpath, &it.Status) == nil {
 			items = append(items, it)
 		}
 	}
@@ -85,7 +92,18 @@ func (s *Scanner) Recheck(f RecheckFilter, keep func(sha string) bool) (RecheckR
 	}
 	for _, it := range items {
 		ext := extOf(filepath.Base(it.Path))
-		content, err := os.ReadFile(it.qpath)
+		var content []byte
+		var err error
+		if it.Status == "detected" {
+			var cut bool
+			content, cut, err = ReadFileLimit(it.Path, 8<<20) // the live file
+			if err == nil && cut {
+				rep.Skipped++ // not judged on part of it
+				continue
+			}
+		} else {
+			content, err = os.ReadFile(it.qpath)
+		}
 		// A zip is judged by its members, like the scan does (extension
 		// packages caught by a rule fixed since: business600 joomlash, Akeeba
 		// Backup Pro's and JExtStore's zips, 2026-11-03).
@@ -101,8 +119,14 @@ func (s *Scanner) Recheck(f RecheckFilter, keep func(sha string) bool) (RecheckR
 			continue
 		}
 		// Judged by where the file was (its copies may be quarantined by
-		// now), not by its content: stays.
+		// now), not by its content: stays, unless the content is what the
+		// place rules leave alone today (a Mac AppleDouble "._name.php"
+		// metadata file, or PHP that runs nothing).
 		if strings.HasPrefix(it.Signature, "PHP.Planted.") {
+			if appleDouble(content) || inertPHP(content) {
+				rep.Clean = append(rep.Clean, it.RecheckItem)
+				continue
+			}
 			rep.Still++
 			continue
 		}

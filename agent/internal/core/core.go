@@ -1417,7 +1417,13 @@ func (a *Agent) firewallHandlers(h map[string]client.Handler) {
 			if len(want) > 0 && !want[it.ID] {
 				continue
 			}
-			if err := a.restoreFinding(it.ID); err != nil {
+			// A detected file never left its place: it is marked a false
+			// positive; a quarantined one is put back.
+			act := a.restoreFinding
+			if it.Status == "detected" {
+				act = a.clearFinding
+			}
+			if err := act(it.ID); err != nil {
 				failed = append(failed, it.Path+": "+err.Error())
 				continue
 			}

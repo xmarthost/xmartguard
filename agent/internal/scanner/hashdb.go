@@ -146,6 +146,7 @@ func (db *HashDB) Count() int {
 func ReloadHashDB() int {
 	db := loadHashDB()
 	current.Store(db)
+	RulesChanged()
 	return db.Count()
 }
 
