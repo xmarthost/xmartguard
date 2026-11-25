@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.89** (see `VERSION`).
+- Current release: **0.24.90** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,17 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.90: duplicate rule id from 0.24.89** (2026-11-25). The
+  portal update on business900 stopped at cPanel's `rebuildhttpdconf`:
+  "Syntax error on line 16 of /etc/xpguard/waf/crs-setup.conf: ModSecurity:
+  Found another rule with the same id". 0.24.89's pass-cookie rule took id
+  7700048, which `IDWPUser+2` (WordPress logged-in cookie, level.go)
+  already had: ids built as base+N were not in the constant list checked.
+  LiteSpeed loaded both; Apache's syntax test refuses the whole
+  configuration, so cPanel could not rebuild its Apache config (new
+  accounts, AutoSSL) on every server. `IDSoftCookie` is now 7700075, and
+  TestRuleIDsUnique renders the rules and the soft block and fails on any
+  id used twice.
 - **Release 0.24.89: weak-signal CAPTCHA follows the CAPTCHA mode and the
   pass cookie** (2026-11-25). superfast: 46.184.182.221 solved the check 22
   times in a day on bahrainmoverandpacker.com and quickmoversbahrain.com

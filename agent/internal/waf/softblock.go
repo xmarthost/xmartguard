@@ -31,7 +31,7 @@ const (
 	IDSoftCaptcha = 7700905
 	// IDSoftCookie: a visitor holding a valid CAPTCHA pass cookie solved
 	// the check (the pass list only counts after a web server reload).
-	IDSoftCookie = 7700048
+	IDSoftCookie = 7700075
 	// FileStrictIPs lists the addresses with a bad reputation.
 	FileStrictIPs = "crs-strict-ips.txt"
 	// FileCountryIPs lists the networks of the whitelisted countries.

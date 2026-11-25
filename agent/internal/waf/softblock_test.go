@@ -1,6 +1,7 @@
 package waf
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -73,14 +74,50 @@ func TestSoftBlockFollowsCaptchaMode(t *testing.T) {
 		if !strings.Contains(line, c.want) {
 			t.Errorf("%s: redirect %q, want %q", c.name, line, c.want)
 		}
-		hasCookie := strings.Contains(sb.setup, "id:7700048,") && strings.Contains(sb.setup, GateCookie+"=(?:"+tok+")")
+		hasCookie := strings.Contains(sb.setup, "id:7700075,") && strings.Contains(sb.setup, GateCookie+"=(?:"+tok+")")
 		if hasCookie != (len(ct.Slots) > 0) {
 			t.Errorf("%s: pass cookie rule %v:\n%s", c.name, hasCookie, sb.setup)
 		}
 		// Verified by the cookie before the rule that marks clean
 		// visitors for the CAPTCHA.
-		if hasCookie && strings.Index(sb.setup, "id:7700048,") > strings.Index(sb.setup, "id:7700034,") {
+		if hasCookie && strings.Index(sb.setup, "id:7700075,") > strings.Index(sb.setup, "id:7700034,") {
 			t.Errorf("%s: cookie rule after the soft-block flag", c.name)
+		}
+	}
+}
+
+// business900, 2026-11-25: 0.24.89's pass-cookie rule took id 7700048,
+// which IDWPUser+2 (WordPress logged-in cookie) already had. LiteSpeed
+// took both; Apache refused the whole configuration ("Found another rule
+// with the same id"), so cPanel's rebuildhttpdconf failed. Every rule id
+// in what the agent writes is unique.
+func TestRuleIDsUnique(t *testing.T) {
+	m := learnManager(t)
+	tok := strings.Repeat("ab", 16)
+	ct := &Central{URL: "https://captcha.example.org/v", ServerID: "15d69a72-653a-47b6-90f6-fde737bce061",
+		SitePage: true, Slots: [][]string{{tok}}, Suspects: []string{"192.0.2.1"}, Sites: []string{"example.com"},
+		SiteLoginURLs: []string{"/wp-login.php"}, Hosting: true, HostingNets: []string{"198.51.100.0/24"}}
+	m.Central = func() *Central { return ct }
+	m.RulesDir = t.TempDir()
+	m.TrustedIPs = func() []string { return []string{"66.249.64.0/19"} }
+	m.TrustedCountryIPs = func() []string { return []string{"39.32.0.0/11"} }
+	c := m.Settings.Get().WAF
+	all := Render(c, Options{Dir: m.RulesDir, Central: ct, Trusted: true})
+	sb, ok := m.softBlock(CRSConfig{Enabled: true, Version: "4.30.0"}, 5)
+	if !ok {
+		t.Fatal("soft block off")
+	}
+	all += sb.setup + sb.post
+	seen := map[string]int{}
+	for _, m := range regexp.MustCompile(`\bid:(\d+)`).FindAllStringSubmatch(all, -1) {
+		seen[m[1]]++
+	}
+	if len(seen) < 50 {
+		t.Fatalf("only %d ids rendered", len(seen))
+	}
+	for id, n := range seen {
+		if n > 1 {
+			t.Errorf("rule id %s used %d times", id, n)
 		}
 	}
 }
