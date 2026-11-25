@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.88** (see `VERSION`).
+- Current release: **0.24.89** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,21 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.89: weak-signal CAPTCHA follows the CAPTCHA mode and the
+  pass cookie** (2026-11-25). superfast: 46.184.182.221 solved the check 22
+  times in a day on bahrainmoverandpacker.com and quickmoversbahrain.com
+  (then "ALTCHA daily limit"), and the check opened on the portal's CAPTCHA
+  domain although the server is set to "website's own address". Both came
+  from the CRS soft block (rule 7700905, weak signal from a clean visitor):
+  its redirect was always the portal URL, and it counted a visitor as
+  solved only through the pass list (`ipMatchFromFile`), which the web
+  server reads after a reload, so every next page with a weak signal sent
+  the visitor back. `Central.redirect()` now gives one redirect for the
+  login-page gate and the soft block (CAPTCHA port via the portal, the
+  site page on the website's address, the hostname page, or the portal),
+  and rule 7700048 marks a visitor with a valid pass cookie (`xg_gate`,
+  the same slots as the login gate) verified at once. One WAF reload with
+  the release, none per pass. Test: TestSoftBlockFollowsCaptchaMode.
 - **Release 0.24.88: realtime CPU, per-folder visibility, recheck of
   detected findings** (2026-11-24, deep check of all servers). business300's
   agent used ~96% CPU for about 95 realtime files/s (business200: 672

@@ -542,6 +542,56 @@ type Central struct {
 	HostingExempt []string
 }
 
+// gateSlots: the valid pass-cookie values of each slot (at most ten
+// slots) and all of them together.
+func (ct *Central) gateSlots() (slots [][]string, toks []string) {
+	for i, sl := range ct.Slots {
+		if i >= 10 {
+			break
+		}
+		var ok []string
+		for _, t := range sl {
+			if reGateToken.MatchString(t) {
+				ok = append(ok, t)
+			}
+		}
+		slots = append(slots, ok)
+		toks = append(toks, ok...)
+	}
+	return slots, toks
+}
+
+// siteMode: the check on the website's address through this server's
+// CAPTCHA port.
+func (ct *Central) siteMode() bool {
+	_, toks := ct.gateSlots()
+	return ct.Site && len(toks) > 0 && ct.HTTPSPort > 0 && ct.HTTPSPort < 65536
+}
+
+// redirect is the action that sends a visitor to the check, where the
+// server's CAPTCHA setting shows it (the login pages and the soft blocking
+// of weak CRS signals alike).
+func (ct *Central) redirect() string {
+	switch {
+	case ct.siteMode():
+		// Through the portal's page, which sends the visitor on to this
+		// server's CAPTCHA port on the website's address (the page there
+		// sets the pass cookie) when the browser reaches that port, and
+		// otherwise shows the check itself: a website behind Cloudflare
+		// and agents' cloud browsers only reach 80 and 443
+		// (roxannebradley.online: "refused to connect" on :7743).
+		return fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&g=%d&u=%%{REQUEST_URI}", ct.URL, ct.ServerID, ct.HTTPSPort)
+	case ct.SitePage:
+		// On the website's own address, port 443: the page frames the
+		// portal's check (no CAPTCHA port; captcha.SitePagePath).
+		return fmt.Sprintf("redirect:https://%%{REQUEST_HEADERS.Host}%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", SitePagePath, ct.ServerID)
+	case reHostPage.MatchString(ct.HostPage):
+		// On this server's hostname: port 443, no website in between.
+		return fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", ct.HostPage, ct.ServerID)
+	}
+	return fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", ct.URL, ct.ServerID)
+}
+
 // SitePagePath is the check's page on every website (captcha.SitePagePath).
 const SitePagePath = "/xpguard-verify/"
 
@@ -1007,22 +1057,8 @@ func Render(c settings.WAF, o Options) string {
 			cond       string
 		}
 		var pending []notPassed
-		var toks []string
-		var slots [][]string
-		for i, sl := range ct.Slots {
-			if i >= 10 {
-				break
-			}
-			var ok []string
-			for _, t := range sl {
-				if reGateToken.MatchString(t) {
-					ok = append(ok, t)
-				}
-			}
-			slots = append(slots, ok)
-			toks = append(toks, ok...)
-		}
-		site := ct.Site && len(toks) > 0 && ct.HTTPSPort > 0 && ct.HTTPSPort < 65536
+		slots, toks := ct.gateSlots()
+		site := ct.siteMode()
 		// The pass cookie: set on the CAPTCHA port (site), or by the check's
 		// page on the website's own address (SitePage): a pass at once,
 		// without a web server reload for the pass list.
@@ -1089,28 +1125,14 @@ func Render(c settings.WAF, o Options) string {
 			w(`  %s,chain"`, cond)
 			w(`  SecRule REQUEST_HEADERS:Accept "%s" "t:none,t:lowercase"`, browser)
 		}
-		redirect := fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", ct.URL, ct.ServerID)
+		redirect := ct.redirect()
 		if !site && reHostPage.MatchString(ct.HostPage) {
-			// On this server's hostname: port 443, no website in between.
-			redirect = fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", ct.HostPage, ct.ServerID)
 			host := strings.TrimSuffix(strings.TrimPrefix(ct.HostPage, "https://"), "/xpguard-check/")
 			w(`SecRule REQUEST_FILENAME "@beginsWith /xpguard-check/" "id:%d,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleEngine=Off,chain"`, IDHostPage)
 			w(`  SecRule SERVER_NAME "@streq %s" "t:none,t:lowercase"`, host)
 		}
 		if !site && ct.SitePage {
-			// On the website's own address, port 443: the page frames the
-			// portal's check (no CAPTCHA port; captcha.SitePagePath).
-			redirect = fmt.Sprintf("redirect:https://%%{REQUEST_HEADERS.Host}%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI}", SitePagePath, ct.ServerID)
 			w(`SecRule REQUEST_FILENAME "@beginsWith %s" "id:%d,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,pass,nolog,ctl:ruleEngine=Off"`, SitePagePath, IDSitePage)
-		}
-		if site {
-			// Through the portal's page, which sends the visitor on to this
-			// server's CAPTCHA port on the website's address (the page there
-			// sets the pass cookie) when the browser reaches that port, and
-			// otherwise shows the check itself: a website behind Cloudflare
-			// and agents' cloud browsers only reach 80 and 443
-			// (roxannebradley.online: "refused to connect" on :7743).
-			redirect = fmt.Sprintf("redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&g=%d&u=%%{REQUEST_URI}", ct.URL, ct.ServerID, ct.HTTPSPort)
 		}
 		for _, p := range pending {
 			gateRule(p.gate, p.cond, redirect, "xPGuard - suspicious visitor sent to the CAPTCHA", "@contains text/html")

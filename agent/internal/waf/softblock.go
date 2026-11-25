@@ -29,6 +29,9 @@ const (
 	// IDSoftCaptcha is in the CAPTCHA range: sending a visitor to the
 	// CAPTCHA page is not counted as an attack.
 	IDSoftCaptcha = 7700905
+	// IDSoftCookie: a visitor holding a valid CAPTCHA pass cookie solved
+	// the check (the pass list only counts after a web server reload).
+	IDSoftCookie = 7700048
 	// FileStrictIPs lists the addresses with a bad reputation.
 	FileStrictIPs = "crs-strict-ips.txt"
 	// FileCountryIPs lists the networks of the whitelisted countries.
@@ -85,6 +88,15 @@ func (m *Manager) softBlock(crs CRSConfig, in int) (softBlockRules, bool) {
 	}
 	w("# Soft blocking: weak signals from clean visitors get the CAPTCHA page (xPGuard).")
 	byAddr(IDSoftVerified, pass, fmt.Sprintf("setvar:tx.xg_verified=1,setvar:tx.inbound_anomaly_score_threshold=%d", relaxed))
+	// The pass cookie the check's page or CAPTCHA port sets: a visitor who
+	// solved the check is verified at once. The pass list alone waits for
+	// a web server reload, so a visitor with a weak signal on every page
+	// was sent to the check again and again after solving it
+	// (46.184.182.221 on superfast's bahrainmoverandpacker.com and
+	// quickmoversbahrain.com, 22 solves in a day, 2026-11-24).
+	if _, toks := c.gateSlots(); len(toks) > 0 {
+		w(`SecRule REQUEST_HEADERS:Cookie "@rx (?:^|;)\s*%s=(?:%s)\s*(?:;|$)" "id:%d,phase:1,pass,t:none,nolog,setvar:tx.xg_verified=1,setvar:tx.inbound_anomaly_score_threshold=%d"`, GateCookie, strings.Join(toks, "|"), IDSoftCookie, relaxed)
+	}
 	if len(trusted) > 0 {
 		// Same list (and file) as the bot rules use.
 		tf := filepath.Join(m.RulesDir, FileTrustedIPs)
@@ -113,8 +125,11 @@ func (m *Manager) softBlock(crs CRSConfig, in int) (softBlockRules, bool) {
 	pw := func(f string, a ...any) { fmt.Fprintf(&p, f+"\n", a...) }
 	pw("# Soft blocking, after the OWASP CRS: requests that reached the strict threshold %d", in)
 	pw("# but not %d, from visitors with a clean reputation (xPGuard).", relaxed)
-	pw(`SecRule TX:xg_soft "@eq 1" "id:%d,phase:2,t:none,redirect:%s?s=%s&ip=%%{REMOTE_ADDR}&h=%%{REQUEST_HEADERS.Host}&u=%%{REQUEST_URI},log,msg:'xPGuard - weak attack signal: visitor sent to the CAPTCHA (Total Score: %%{%s})',tag:'xpguard/captcha',chain"`,
-		IDSoftCaptcha, c.URL, c.ServerID, strings.ToLower(score))
+	// Where the server's CAPTCHA setting shows the check, as for the login
+	// pages: superfast had "website's own address" set, yet these visitors
+	// went to the portal's CAPTCHA domain (2026-11-25).
+	pw(`SecRule TX:xg_soft "@eq 1" "id:%d,phase:2,t:none,%s,log,msg:'xPGuard - weak attack signal: visitor sent to the CAPTCHA (Total Score: %%{%s})',tag:'xpguard/captcha',chain"`,
+		IDSoftCaptcha, c.redirect(), strings.ToLower(score))
 	pw(`  SecRule %s "@ge %d" "t:none,chain"`, score, in)
 	pw(`  SecRule REQUEST_METHOD "@rx ^(?:GET|HEAD)$" "t:none,chain"`)
 	// Only a browser opening a page; scripts get the CRS 403 below.
