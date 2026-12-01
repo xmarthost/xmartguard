@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.90** (see `VERSION`).
+- Current release: **0.24.91** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,26 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.91: an ending ban was recorded as a new "DoS" ban, for
+  ever** (2026-12-01, s1.cobuildhost mail complaints). s1's firewall log:
+  157 "DoS: more than 150 new connections per minute" bans in 4.6 hours
+  from 45 addresses, each created the very second the address's previous
+  ban ended (49.37.45.11: an XML-RPC ban, then a "DoS" ban every hour).
+  `expire()` removed the ended ban's row; the kernel's set entry, whose
+  timeout is rounded up to the second, was still there when
+  `syncDoSBans()` ran right after it, so it was recorded as a fresh
+  rate-limit ban for another hour, and so on. One ban for 5 failed Dovecot
+  logins (an old password on a phone) kept that user's mail and websites
+  out for good. `justExpired()` skips an address whose ban ended in the
+  last 5 minutes; a real flood is still dropped by the kernel and recorded
+  after that window. Test: TestEndedBanNotRecordedAsDoS (kernel, iptables
+  and nftables; fails without the fix). Also checked for the report: the
+  `!!` locked mailboxes (426) are not set by xPGuard (no shadow writes;
+  OSM only holds outgoing mail through cPanel's API); xPGuard never reloads
+  Dovecot (the 9 SIGHUP reloads a day are cPanel's) and rebuilds Exim only
+  when its blocklist or phishing filter changes; the IPDB drop covers mail
+  ports by design (a listed user passes all ports after solving the CAPTCHA
+  on any site; the report found no overlap with real logins).
 - **Release 0.24.90: duplicate rule id from 0.24.89** (2026-11-25). The
   portal update on business900 stopped at cPanel's `rebuildhttpdconf`:
   "Syntax error on line 16 of /etc/xpguard/waf/crs-setup.conf: ModSecurity:

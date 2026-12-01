@@ -1269,6 +1269,27 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+// banLeftover is how long after one of our temporary bans ended its kernel
+// set entry may still be there: the kernel's timeout is rounded up to the
+// second, so it outlives the database row that expire() removes.
+const banLeftover = 5 * time.Minute
+
+// justExpired reports whether a temporary ban of addr ended within
+// banLeftover. Its kernel entry is the leftover of that ban, not a new
+// rate-limit violation: recorded as one, it banned the address for another
+// hour, and again at the end of that one, for ever (s1.cobuildhost: 45
+// addresses re-banned every hour as "DoS", each the second its previous ban
+// ended, 2026-12-01; one Dovecot password ban would have kept a mail user
+// out for good). A real flood after the ban is still dropped by the kernel
+// and recorded once the leftover window has passed.
+func (m *Manager) justExpired(addr string) bool {
+	now := store.Now()
+	var n int
+	_ = m.DB.QueryRow(`SELECT count(*) FROM fw_events WHERE ip = ? AND expires_at > ? AND expires_at <= ?`,
+		addr, now-int64(banLeftover/time.Second), now).Scan(&n)
+	return n > 0
+}
+
 // syncDoSBans records bans nftables added itself for rate-limit violations.
 func (m *Manager) syncDoSBans() {
 	known := map[string]bool{}
@@ -1284,7 +1305,7 @@ func (m *Manager) syncDoSBans() {
 	}
 	{
 		for _, ip := range ips {
-			if known[ip] || m.recentlyLifted(ip) {
+			if known[ip] || m.recentlyLifted(ip) || m.justExpired(ip) {
 				continue
 			}
 			now := store.Now()

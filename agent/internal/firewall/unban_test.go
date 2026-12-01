@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/xmarthost/xmartguard/agent/internal/captcha"
+	"github.com/xmarthost/xmartguard/agent/internal/store"
 )
 
 // An unblocked address reaches the sites at once, even with DoS
@@ -121,6 +122,46 @@ func TestUnbanKeepAliveOnKernel(t *testing.T) {
 		}
 		if g := ask(); g != "site" {
 			t.Fatalf("same connection after unblock: %q", g)
+		}
+	})
+}
+
+// s1.cobuildhost, 2026-12-01: the kernel's copy of a temporary ban outlives
+// the database row by up to a second (its timeout is rounded up), and the
+// once-a-minute check ran right after the row was removed, so every ending
+// ban was recorded as a new "DoS" ban for another hour, for ever (45
+// addresses, each re-banned the second its previous ban ended). A ban that
+// just ended is not recorded again; a real rate-limit ban still is.
+func TestEndedBanNotRecordedAsDoS(t *testing.T) {
+	providers(t, func(t *testing.T, provider string) {
+		m := newManager(t, provider)
+		if _, err := m.Settings.Patch([]byte(`{"firewall":{"enabled":true,"dos":true}}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Apply(); err != nil {
+			t.Fatal(err)
+		}
+		m.AutoBan("203.0.113.71", "5 failed Mail (Dovecot) logins in 10 min", "bruteforce")
+		// The ban ends now; its kernel entry is still there.
+		now := store.Now()
+		m.DB.Exec(`UPDATE fw_rules SET expires_at = ? WHERE cidr = '203.0.113.71'`, now)
+		m.DB.Exec(`UPDATE fw_events SET expires_at = ? WHERE ip = '203.0.113.71'`, now)
+		if err := m.Backend().AddTempBan("203.0.113.71", 30); err != nil {
+			t.Fatal(err)
+		}
+		m.expire()
+		// A flood from another address: the kernel banned it by itself.
+		if err := m.Backend().AddTempBan("203.0.113.72", 3600); err != nil {
+			t.Fatal(err)
+		}
+		m.syncDoSBans()
+		r, _ := m.rules(KindTempBan)
+		var got []string
+		for _, x := range r {
+			got = append(got, x.CIDR)
+		}
+		if strings.Join(got, ",") != "203.0.113.72" {
+			t.Fatalf("temporary bans after the check: %v", got)
 		}
 	})
 }
