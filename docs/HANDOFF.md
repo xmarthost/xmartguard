@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.91** (see `VERSION`).
+- Current release: **0.24.92** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,27 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.92: HTTP request floods banned from the access logs**
+  (2026-12-02, business100 high load). cullinanindustry.com got up to
+  ~18,000 requests a second from ~500 rotating home and mobile addresses
+  with old phone User-Agents, each sending one URL with a random
+  cache-busting parameter (`/product/socks/?page=3&tVCwbDeYpg=Q3E5f2upcd`)
+  42 times a second over one HTTP/2 connection. The DoS limit counts new
+  TCP connections (SYN) only and never fired; CRS sees nothing; the
+  customer's .htaccess answered 403, but LiteSpeed and splitlogs still
+  spent ~2.5 cores and wrote a 35 GB log in a day. New
+  `firewall/httpflood.go` (`RunHTTPFlood`, with DoS protection on) reads
+  what was added to each cPanel access log (`/etc/apache2/logs/domlogs`)
+  every 2 seconds and bans an address (AutoBan, source "dos", so trusted
+  services, whitelists and whitelisted countries are skipped as before,
+  and it is not reported to the IPDB) that asks one site for the very same
+  page 100 times in 10 seconds or for 600 pages in 10 seconds (images,
+  styles, scripts and fonts not counted). The kernel then drops it before
+  the web server. Logs present at start are read from their end; at most
+  16 MB per log per pass. Tests: TestHTTPFloodDetector, TestReadFloodLog,
+  TestFloodLogHost. Not xPGuard's: the DeepSeek guard's `flood_ban4` set
+  stayed empty because its cron job could not find `ipset` (PATH); the
+  agent only creates and removes its own `xg_*` sets.
 - **Release 0.24.91: an ending ban was recorded as a new "DoS" ban, for
   ever** (2026-12-01, s1.cobuildhost mail complaints). s1's firewall log:
   157 "DoS: more than 150 new connections per minute" bans in 4.6 hours

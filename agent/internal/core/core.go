@@ -335,6 +335,7 @@ func (a *Agent) Start(ctx context.Context) {
 	go a.Scanner.WatchNewSites(ctx)
 	go a.Firewall.Run(ctx)
 	go a.Firewall.RunBruteForce(ctx)
+	go a.Firewall.RunHTTPFlood(ctx)
 	go a.Firewall.RunConnLog(ctx)
 	go a.Scanner.Scheduler(ctx,
 		func(kind string) int64 { n, _ := strconv.ParseInt(store.GetKV(a.DB, "last_"+kind), 10, 64); return n },
