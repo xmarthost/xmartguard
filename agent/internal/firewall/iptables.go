@@ -401,6 +401,11 @@ func renderRules(r Ruleset, v6 bool) string {
 	}
 	fmt.Fprintf(&b, "-A %s -j ACCEPT\n", ChainIPDBCap)
 	if cp := r.Captcha; cp != nil {
+		// New connections to the CAPTCHA ports per address (see the
+		// nftables rules): a banned botnet reconnecting at once kept the
+		// CAPTCHA server busy with TLS handshakes.
+		jump(fmt.Sprintf("-p tcp -m multiport --dports %d,%d --syn -m conntrack --ctstate NEW -m hashlimit --hashlimit-above %d/minute --hashlimit-burst %d --hashlimit-mode srcip --hashlimit-name xgcap%s",
+			cp.HTTPPort, cp.HTTPSPort, CaptchaConnPerMinute, CaptchaConnBurst, sfx), "xg-captcha", "DROP")
 		// IPDB web visitors sent to the CAPTCHA are blocked from the site:
 		// count and sample their new connections like IPDB drops. Redirected
 		// and not temporarily banned means IPDB-listed; matching the IPDB set
@@ -417,15 +422,17 @@ func renderRules(r Ruleset, v6 bool) string {
 		// over the browser's older connection to the website.
 		add(fmt.Sprintf("-p tcp -m multiport --dports %d,%d -j ACCEPT", cp.HTTPPort, cp.HTTPSPort))
 	}
-	add("-m set --match-set xg_exempt" + sfx + " src -j " + ChainExempt)
-	add("-m set --match-set xg_exempt" + sfx + " src -j RETURN")
 	// Web connections opened before the address was listed or banned are
 	// reset, not dropped, so the browser reconnects at once and is sent to
-	// the CAPTCHA (see the nftables rules).
+	// the CAPTCHA (see the nftables rules). A temporary ban comes before
+	// the exempt addresses (see the nftables rules: AutoBanFlood).
+	if cp := r.Captcha; cp != nil && cp.TempBan {
+		jump("-p tcp -m multiport --dports "+iptPorts(captchaWebPorts())+" -m set --match-set xg_tban"+sfx+" src", "xg-tempban", "REJECT --reject-with tcp-reset")
+	}
+	jump("-m set --match-set xg_tban"+sfx+" src", "xg-tempban", ChainTempBan)
+	add("-m set --match-set xg_exempt" + sfx + " src -j " + ChainExempt)
+	add("-m set --match-set xg_exempt" + sfx + " src -j RETURN")
 	if cp := r.Captcha; cp != nil {
-		if cp.TempBan {
-			jump("-p tcp -m multiport --dports "+iptPorts(captchaWebPorts())+" -m set --match-set xg_tban"+sfx+" src", "xg-tempban", "REJECT --reject-with tcp-reset")
-		}
 		if cp.IPDB && len(r.IPDB) > 0 {
 			jump("-p tcp -m multiport --dports "+iptPorts(captchaWebPorts())+" -m set ! --match-set xg_cpass"+sfx+" src -m set --match-set xg_ipdb"+sfx+" src", "xg-ipdb", "REJECT --reject-with tcp-reset")
 		}
@@ -436,7 +443,6 @@ func renderRules(r Ruleset, v6 bool) string {
 		jump("-m set ! --match-set xg_cpass"+sfx+" src -m set --match-set xg_ipdb"+sfx+" src", "xg-ipdb", ChainIPDB)
 	}
 	jump("-m set --match-set xg_deny"+sfx+" src", "xg-deny", ChainDeny)
-	jump("-m set --match-set xg_tban"+sfx+" src", "xg-tempban", ChainTempBan)
 	// Country lists hold both families (the portal's GeoIP lists have
 	// IPv6 networks; ipdeny's are IPv4 only).
 	family := func(list []string) bool {
@@ -572,10 +578,13 @@ func renderNAT(r Ruleset, v6 bool) string {
 			sets = append(sets, "xg_ipdb"+sfx)
 		}
 		for _, st := range sets {
-			// Allowed addresses never reach the CAPTCHA.
+			// Allowed addresses never reach the CAPTCHA; exempt ones only
+			// with a ban (see the filter rules).
 			fmt.Fprintf(&b, "-A %s -m set --match-set xg_allow%s src -j RETURN\n", ChainCaptcha, sfx)
-			fmt.Fprintf(&b, "-A %s -m set --match-set xg_exempt%s src -j RETURN\n", ChainCaptcha, sfx)
 			fmt.Fprintf(&b, "-A %s -m set --match-set xg_tallow%s src -j RETURN\n", ChainCaptcha, sfx)
+			if !strings.HasPrefix(st, "xg_tban") {
+				fmt.Fprintf(&b, "-A %s -m set --match-set xg_exempt%s src -j RETURN\n", ChainCaptcha, sfx)
+			}
 			// A solved CAPTCHA lets the address past the IPDB only: a ban
 			// still sends it to the check (the ban set comes first).
 			if strings.HasPrefix(st, "xg_ipdb") {

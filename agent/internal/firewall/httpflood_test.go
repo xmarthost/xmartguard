@@ -39,6 +39,10 @@ func TestHTTPFloodDetector(t *testing.T) {
 	for i := 0; i < 30; i++ {
 		feed("shop.example", floodLine("198.51.100.20", fmt.Sprintf("/shop/page/%d/", i), "Mozilla/5.0"))
 	}
+	// A mobile carrier's shared address: many people open the home page.
+	for i := 0; i < 150; i++ {
+		feed("shop.example", floodLine("198.51.100.40", "/", "Mozilla/5.0"))
+	}
 	// An office behind one address polling a page now and then.
 	for i := 0; i < 20; i++ {
 		feed("shop.example", floodLine("198.51.100.30", "/wp-admin/admin-ajax.php?action=heartbeat", "Mozilla/5.0"))
@@ -47,7 +51,7 @@ func TestHTTPFloodDetector(t *testing.T) {
 	for i := 0; i < 700; i++ {
 		feed("other.example", floodLine("203.0.113.11", fmt.Sprintf("/?%010d=%d", i, i), "axios/0.21.1"))
 	}
-	if len(banned) != 2 || !strings.HasPrefix(banned[0], "203.0.113.10: HTTP flood: the same page 100 times") ||
+	if len(banned) != 2 || !strings.HasPrefix(banned[0], "203.0.113.10: HTTP flood: the same page 40 times") ||
 		!strings.HasPrefix(banned[1], "203.0.113.11: HTTP flood: 600 page requests") {
 		t.Fatalf("bans: %q", banned)
 	}
@@ -89,7 +93,7 @@ func TestReadFloodLog(t *testing.T) {
 		t.Fatalf("history judged: %v %d", bans, off[p])
 	}
 	f, _ := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0)
-	add := strings.Repeat(floodLine("203.0.113.41", "/product/socks/?a=bcdefghijk", "a")+"\n", 150)
+	add := strings.Repeat(floodLine("203.0.113.41", "/product/socks/?a=bcdefghijk", "a")+"\n", 60)
 	f.WriteString(add + `203.0.113.42 - - [03/Dec/2026`)
 	f.Close()
 	m.readFloodLog(p, "shop.example", off, false, det, buf)

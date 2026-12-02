@@ -39,3 +39,12 @@ func iptPorts(ports []int) string {
 	}
 	return strings.Join(s, ",")
 }
+
+// CaptchaConnPerMinute and CaptchaConnBurst: new connections an address
+// may open to the CAPTCHA ports (also redirected ones). The CAPTCHA server
+// closes its connection after every answer, so a person solving the check
+// opens a handful; the rest is a bot reconnecting.
+const (
+	CaptchaConnPerMinute = 12
+	CaptchaConnBurst     = 15
+)

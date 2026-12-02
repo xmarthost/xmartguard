@@ -191,6 +191,10 @@ func (r Ruleset) Render() string {
 	p4, p6 := split(Collapse(r.IPDB))
 	counterSet(&b, "ipdb4", "ipv4_addr", !r.NoSetCounters, p4)
 	counterSet(&b, "ipdb6", "ipv6_addr", !r.NoSetCounters, p6)
+	if r.Captcha != nil {
+		b.WriteString("\tset captcha4 {\n\t\ttype ipv4_addr\n\t\tflags dynamic,timeout\n\t\ttimeout 1m\n\t}\n")
+		b.WriteString("\tset captcha6 {\n\t\ttype ipv6_addr\n\t\tflags dynamic,timeout\n\t\ttimeout 1m\n\t}\n")
+	}
 	if r.DoS {
 		b.WriteString("\tset dos4 {\n\t\ttype ipv4_addr\n\t\tflags dynamic,timeout\n\t\ttimeout 1m\n\t}\n")
 		b.WriteString("\tset dos6 {\n\t\ttype ipv6_addr\n\t\tflags dynamic,timeout\n\t\ttimeout 1m\n\t}\n")
@@ -235,13 +239,17 @@ func (r Ruleset) Render() string {
 		b.WriteString("\tchain captcha {\n\t\ttype nat hook prerouting priority dstnat - 5; policy accept;\n")
 		// Allowed addresses (e.g. after solving the CAPTCHA) reach the site.
 		b.WriteString("\t\tip saddr @allow4 return\n\t\tip6 saddr @allow6 return\n")
-		b.WriteString("\t\tip saddr @exempt4 return\n\t\tip6 saddr @exempt6 return\n")
 		b.WriteString("\t\tip saddr @tempallow4 return\n\t\tip6 saddr @tempallow6 return\n")
+		// A ban before the exempt addresses (see the input chain).
+		if cp.TempBan {
+			for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @tempban%s redirect to :%d\n", nftPortSet(CaptchaHTTPPorts), fam[0], fam[1], cp.HTTPPort)
+				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @tempban%s redirect to :%d\n", nftPortSet(CaptchaHTTPSPorts), fam[0], fam[1], cp.HTTPSPort)
+			}
+		}
+		b.WriteString("\t\tip saddr @exempt4 return\n\t\tip6 saddr @exempt6 return\n")
 		for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
 			var sets []string
-			if cp.TempBan {
-				sets = append(sets, "tempban"+fam[1])
-			}
 			if cp.IPDB {
 				sets = append(sets, "ipdb"+fam[1])
 			}
@@ -277,6 +285,15 @@ func (r Ruleset) Render() string {
 		}
 	}
 	if cp := r.Captcha; cp != nil {
+		// New connections to the CAPTCHA ports, per address (also those
+		// redirected there): a person needs a few; a banned botnet
+		// reconnected at once after every answer, and ~950 banned flood
+		// addresses kept the agent's CAPTCHA server at 1.6 cores of TLS
+		// handshakes (business100, 2026-12-03).
+		for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
+			fmt.Fprintf(&b, "\t\tct state new tcp dport { %d, %d } tcp flags & (fin|syn|rst|ack) == syn update @captcha%s { %s saddr limit rate over %d/minute burst %d packets } counter drop comment \"xg-captcha\"\n",
+				cp.HTTPPort, cp.HTTPSPort, fam[1], fam[0], CaptchaConnPerMinute, CaptchaConnBurst)
+		}
 		// IPDB web visitors sent to the CAPTCHA are blocked from the site:
 		// count and sample their new connections like IPDB drops. Redirected
 		// and not temporarily banned means IPDB-listed; looking the address up
@@ -294,10 +311,21 @@ func (r Ruleset) Render() string {
 		// check page sends its pass there directly (captcha.passURL).
 		fmt.Fprintf(&b, "\t\ttcp dport { %d, %d } accept\n", cp.HTTPPort, cp.HTTPSPort)
 	}
-	b.WriteString("\t\tip saddr @exempt4 jump exempt\n\t\tip6 saddr @exempt6 jump exempt\n")
 	jump := func(match, chain, comment string) {
 		fmt.Fprintf(&b, "\t\t%s counter jump %s comment \"%s\"\n", match, chain, comment)
 	}
+	// A temporary ban comes before the exempt addresses: only automatic
+	// bans and an administrator put an address there, and those skip
+	// allowed addresses and trusted services; a flood from a whitelisted
+	// country is banned (AutoBanFlood) and must hold.
+	if cp := r.Captcha; cp != nil && cp.TempBan {
+		for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
+			fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @tempban%s counter reject with tcp reset comment \"xg-tempban\"\n", nftPortSet(captchaWebPorts()), fam[0], fam[1])
+		}
+	}
+	jump("ip saddr @tempban4", "drop_tempban", "xg-tempban")
+	jump("ip6 saddr @tempban6", "drop_tempban", "xg-tempban")
+	b.WriteString("\t\tip saddr @exempt4 jump exempt\n\t\tip6 saddr @exempt6 jump exempt\n")
 	// Web connections opened before the address was listed or banned are
 	// reset, not dropped: a dropped keep-alive connection hangs the
 	// browser until it gives up (seen: 403s, then a page that would not
@@ -306,9 +334,6 @@ func (r Ruleset) Render() string {
 	// here: they were redirected to the CAPTCHA ports.
 	if cp := r.Captcha; cp != nil {
 		for _, fam := range [][2]string{{"ip", "4"}, {"ip6", "6"}} {
-			if cp.TempBan {
-				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr @tempban%s counter reject with tcp reset comment \"xg-tempban\"\n", nftPortSet(captchaWebPorts()), fam[0], fam[1])
-			}
 			if cp.IPDB {
 				fmt.Fprintf(&b, "\t\ttcp dport %s %s saddr != @cpass%s %s saddr @ipdb%s counter reject with tcp reset comment \"xg-ipdb\"\n", nftPortSet(captchaWebPorts()), fam[0], fam[1], fam[0], fam[1])
 			}
@@ -320,8 +345,6 @@ func (r Ruleset) Render() string {
 	jump("ip6 saddr != @cpass6 ip6 saddr @ipdb6", "drop_ipdb", "xg-ipdb")
 	jump("ip saddr @deny4", "drop_deny", "xg-deny")
 	jump("ip6 saddr @deny6", "drop_deny", "xg-deny")
-	jump("ip saddr @tempban4", "drop_tempban", "xg-tempban")
-	jump("ip6 saddr @tempban6", "drop_tempban", "xg-tempban")
 	if len(cb4) > 0 {
 		if len(ca4) > 0 {
 			b.WriteString("\t\tip saddr @country_allow4 accept\n")

@@ -165,3 +165,55 @@ func TestEndedBanNotRecordedAsDoS(t *testing.T) {
 		}
 	})
 }
+
+// business100, 2026-12-03: with Pakistan whitelisted, the Pakistani
+// addresses of an HTTP flood were never banned (the whitelisted country
+// is part of the exempt set, checked before every ban). A flood ban now
+// holds for such an address; other bans still skip it, and allowed
+// addresses are never banned.
+func TestFloodBanHoldsInWhitelistedCountry(t *testing.T) {
+	providers(t, func(t *testing.T, provider string) {
+		m := newManager(t, provider)
+		if _, err := m.Settings.Patch([]byte(`{"firewall":{"enabled":true,"dos":true,"captcha":true}}`)); err != nil {
+			t.Fatal(err)
+		}
+		// The whitelisted country's network, as the exempt set holds it.
+		if _, err := m.Add(KindIgnore, "203.0.113.0/25", "whitelisted country", 0); err != nil {
+			t.Fatal(err)
+		}
+		m.Geo = nil
+		if err := m.Apply(); err != nil {
+			t.Fatal(err)
+		}
+		// An ignore rule is an administrator's choice: no ban at all.
+		m.AutoBanFlood("203.0.113.5", "HTTP flood: test")
+		if els, _ := m.Backend().TempBanned(); contains(els, "203.0.113.5") {
+			t.Fatal("ignored address banned")
+		}
+		// The kernel order: a ban (as AutoBanFlood gives a whitelisted
+		// country's address) is dropped before the exempt set lets it in.
+		if err := m.Backend().AddTempBan("203.0.113.6", 60); err != nil {
+			t.Fatal(err)
+		}
+		dump := kernelDump(m)
+		line := func(parts ...string) int {
+			for i, l := range strings.Split(dump, "\n") {
+				all := true
+				for _, p := range parts {
+					all = all && strings.Contains(l, p)
+				}
+				if all {
+					return i
+				}
+			}
+			return -1
+		}
+		ban, exempt := line("-A XPGUARD ", "xg_tban4", "-j XPGUARD_TBAN"), line("-A XPGUARD ", "xg_exempt4", "-j XPGUARD_EXEMPT")
+		if provider == ProviderNFTables {
+			ban, exempt = line("ip saddr @tempban4", "jump drop_tempban"), line("ip saddr @exempt4 jump exempt")
+		}
+		if ban < 0 || exempt < 0 || ban > exempt {
+			t.Fatalf("ban not before the exempt set (%d, %d):\n%s", ban, exempt, dump)
+		}
+	})
+}

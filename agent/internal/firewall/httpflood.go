@@ -25,10 +25,16 @@ import (
 
 const (
 	floodWindow = 10 * time.Second
-	// floodRepeat: requests for the very same page (path and query) from
-	// one address to one site within the window. A browser asks for a page
-	// once; polling scripts ask a few times a minute.
-	floodRepeat = 100
+	// floodRepeat: requests for the very same address with a query string
+	// from one address to one site within the window. A browser asks for a
+	// page once; polling scripts ask a few times a minute. The flood sent
+	// one random-parameter address 42 times a second, so each of its ~500
+	// addresses got 100 requests through before 0.24.93 (2026-12-03).
+	floodRepeat = 40
+	// floodRepeatPlain: the same for an address without a query (a home
+	// page): a mobile carrier's shared address (CGNAT) carries many people
+	// opening the same popular page.
+	floodRepeatPlain = 200
 	// floodRate: page requests (not images, styles, scripts or fonts) from
 	// one address to one site within the window.
 	floodRate = 600
@@ -46,7 +52,7 @@ const (
 var FloodLogDirs = []string{"/etc/apache2/logs/domlogs", "/usr/local/apache/domlogs"}
 
 // floodBan bans a flooding address (tests replace it).
-var floodBan = func(m *Manager, ip, reason string) { m.AutoBan(ip, reason, "dos") }
+var floodBan = func(m *Manager, ip, reason string) { m.AutoBanFlood(ip, reason) }
 
 // floodDetector counts requests per address and site in the current window.
 type floodDetector struct {
@@ -118,8 +124,12 @@ func (d *floodDetector) add(now time.Time, host string, line []byte) (ip, reason
 	d.rate[site]++
 	key := site + "\x00" + uri
 	d.repeat[key]++
+	limit := floodRepeat
+	if !strings.Contains(uri, "?") {
+		limit = floodRepeatPlain
+	}
 	switch {
-	case d.repeat[key] >= floodRepeat:
+	case d.repeat[key] >= limit:
 		reason = fmt.Sprintf("HTTP flood: the same page %d times in %d seconds on %s", d.repeat[key], int(floodWindow/time.Second), host)
 	case d.rate[site] >= floodRate:
 		reason = fmt.Sprintf("HTTP flood: %d page requests in %d seconds on %s", d.rate[site], int(floodWindow/time.Second), host)

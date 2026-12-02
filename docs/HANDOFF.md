@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.92** (see `VERSION`).
+- Current release: **0.24.93** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,34 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.93: flood bans hold in a whitelisted country; the
+  CAPTCHA ports are rate-limited per address** (2026-12-03, business100
+  after 0.24.92). The detector had banned ~950 flood addresses, but (1) the
+  agent used 1.6 cores: the profile showed TLS handshakes (crypto bigmod,
+  5,679 goroutines) in the CAPTCHA server, not the log reader (0.2%):
+  banned addresses are redirected to the CAPTCHA ports, whose ACCEPT came
+  before the DoS limit, and the bots reconnected at once after every
+  answer. New connections to the CAPTCHA ports (also redirected ones) are
+  now limited to 12 a minute per address, burst 15 (`CaptchaConnPerMinute`,
+  `CaptchaConnBurst`; nft set `captcha4/6`, iptables hashlimit `xgcap`,
+  counter `xg-captcha`); a person needs a handful. (2) The flood's
+  Pakistani addresses (~100 requests a second each) were never banned:
+  Pakistan is whitelisted (ignored_countries), and the whitelist is part of
+  the exempt set checked before every ban. `AutoBanFlood` bans a flooding
+  address also in a whitelisted country, and the kernel now checks a
+  temporary ban (and its CAPTCHA redirect) before the exempt set, in both
+  backends. Only automatic bans and an administrator fill that set; the
+  ban skips ignore/allow rules, trusted services, protected addresses and
+  now also CSF's allow and ignore lists (they were covered by the exempt
+  set before). Other bans still skip whitelisted countries. (3) The same
+  address with a query string now bans at 40 requests in 10 seconds
+  (was 100; each of ~500 addresses got 100 requests through); without a
+  query (a home page behind a mobile carrier's shared address) at 200.
+  Tests: TestFloodBanHoldsInWhitelistedCountry (kernel, both backends),
+  TestHTTPFloodDetector (CGNAT home page case), destructive kernel tests
+  pass. Not changed: real AI crawlers from their official networks are
+  allowed by design (rule 7700503 blocks fake ones); WAF events are in the
+  portal, not agent.log.
 - **Release 0.24.92: HTTP request floods banned from the access logs**
   (2026-12-02, business100 high load). cullinanindustry.com got up to
   ~18,000 requests a second from ~500 rotating home and mobile addresses

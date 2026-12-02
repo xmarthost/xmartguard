@@ -1133,7 +1133,17 @@ func (m *Manager) expire() {
 }
 
 // AutoBan is used by brute-force and DoS detection.
-func (m *Manager) AutoBan(ip, reason, source string) {
+func (m *Manager) AutoBan(ip, reason, source string) { m.autoBan(ip, reason, source, false) }
+
+// AutoBanFlood bans an address that floods a site with requests, also in a
+// whitelisted country: the country whitelist spares people who mistype a
+// password, not a botnet's home and mobile addresses there (business100,
+// 2026-12-03: Pakistani addresses of the cullinanindustry.com flood, each
+// ~100 requests a second, were never banned with Pakistan whitelisted).
+// The kernel checks such a ban before the whitelist.
+func (m *Manager) AutoBanFlood(ip, reason string) { m.autoBan(ip, reason, "dos", true) }
+
+func (m *Manager) autoBan(ip, reason, source string, inWhitelistedCountry bool) {
 	// With the firewall off nothing would be blocked: no ban is recorded,
 	// notified or reported to the IPDB.
 	if !m.Settings.Get().Firewall.Enabled {
@@ -1157,9 +1167,16 @@ func (m *Manager) AutoBan(ip, reason, source string) {
 			return // already blocked
 		}
 	}
+	// Nor addresses in CSF's allow and ignore lists: the kernel checks a
+	// ban before the exempt addresses now (see AutoBanFlood).
+	for _, e := range CSFExempt() {
+		if Contains(e, c) {
+			return
+		}
+	}
 	cfg := m.Settings.Get().Firewall
 	// Whitelisted countries are never banned (the kernel lets them in anyway).
-	if m.Geo != nil && m.Geo.Lookup(c, cfg.IgnoredCountries) != "" {
+	if !inWhitelistedCountry && m.Geo != nil && m.Geo.Lookup(c, cfg.IgnoredCountries) != "" {
 		m.Log.Debug("automatic ban skipped: whitelisted country", "ip", c, "reason", reason)
 		return
 	}

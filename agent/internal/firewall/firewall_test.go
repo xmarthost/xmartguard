@@ -388,8 +388,9 @@ func TestRenderIPTables(t *testing.T) {
 	}
 	rs.Captcha.IPDB = false
 	// 14 items with 5 ranges = 19 multiport slots: split into two rules.
-	// (+ the CAPTCHA ports' rule and the reset of banned visitors' open web connections)
-	if n := strings.Count(out, "-A XPGUARD -p tcp -m multiport --dports"); n != 4 {
+	// (+ the CAPTCHA ports' connection limit and accept rules and the reset
+	// of banned visitors' open web connections)
+	if n := strings.Count(out, "-A XPGUARD -p tcp -m multiport --dports"); n != 5 {
 		t.Errorf("multiport chunks: %d\n%s", n, out)
 	}
 	nat := renderNAT(rs, false)
