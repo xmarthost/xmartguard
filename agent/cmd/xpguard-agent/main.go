@@ -388,11 +388,7 @@ func cmdScanUpload(args []string) int {
 	if len(args) != 1 {
 		return pass()
 	}
-	info, err := os.Stat(args[0])
-	if err != nil || info.Size() > 32<<20 {
-		return pass()
-	}
-	det, _ := scanner.NewOffline().CheckFile(args[0], info, settings.Scanner{MaxFileSizeMB: 32})
+	det := scanner.UploadVerdict(args[0])
 	if det != nil && det.Category == scanner.CatVirus {
 		fmt.Printf("0 xPGuard blocked malware upload: %s\n", det.Signature)
 		return 0

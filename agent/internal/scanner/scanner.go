@@ -84,6 +84,9 @@ type Scan struct {
 
 // Scanner owns scan jobs and the quarantine.
 type Scanner struct {
+	// ignoreOwner: judge files by content even when root owns them
+	// (UploadVerdict).
+	ignoreOwner bool
 	// NoHash skips the known-bad hash list (xpguard-agent check --no-hash,
 	// to measure what the rules catch on their own).
 	NoHash   bool
@@ -141,6 +144,24 @@ type queuedScan struct{ target, initiator string }
 // rules, package managers), and a hacked website can only create files as
 // its account's user. Tests, which run as root, turn it on.
 var ScanRootFiles = false
+
+// UploadVerdict judges a file uploaded through a web form (the WAF upload
+// approver): by its content, whoever owns it. The web server writes the
+// temporary copy, as root on some setups, and root's files are skipped as
+// the system's (ScanRootFiles), so every upload came out "clean": a
+// one-line `system($_GET["cmd"])` shell, an eval(base64_decode()) loader,
+// even the agent's own quarantined malware (server1.superfast,
+// 2026-12-03). Nil when nothing is found.
+func UploadVerdict(path string) *Detection {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > 32<<20 {
+		return nil
+	}
+	s := NewOffline()
+	s.ignoreOwner = true
+	d, _ := s.CheckFile(path, info, settings.Scanner{MaxFileSizeMB: 32})
+	return d
+}
 
 // New creates a scanner and marks scans interrupted by a restart as failed.
 func New(db *sql.DB, st *settings.Store, log *slog.Logger) *Scanner {
@@ -468,7 +489,7 @@ func (s *Scanner) checkFile(path string, info fs.FileInfo, cfg settings.Scanner)
 		}
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		if st.Uid == 0 && !ScanRootFiles {
+		if st.Uid == 0 && !ScanRootFiles && !s.ignoreOwner {
 			return nil, ErrTrusted // the system's own file (no YARA either)
 		}
 		owner := s.owner(st.Uid)

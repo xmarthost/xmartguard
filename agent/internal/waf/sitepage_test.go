@@ -59,7 +59,7 @@ func TestSitePageRedirect(t *testing.T) {
 	// reported with its address (withdrawn when shared).
 	conf = Render(settings.WAF{LoginURLs: []string{"/wp-login.php"}, IPDBPost: true}, Options{Dir: "/etc/xg", Central: ct})
 	for _, want := range []string{
-		`"id:7701910,phase:1,t:none,pass,log,msg:'xPGuard - CAPTCHA pass cookie used'`,
+		`"id:7701910,phase:1,t:none,pass,log,noauditlog,msg:'xPGuard - CAPTCHA pass cookie used'`,
 		`xg_gate=(?:` + tok + `)\s*(?:;|$)" "t:none,setvar:tx.xg_passed=1"`,
 		`SecRule &TX:xg_passed "@eq 0" "t:none,chain"`,
 	} {

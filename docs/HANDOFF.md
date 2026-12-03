@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.93** (see `VERSION`).
+- Current release: **0.24.94** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,39 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.94: upload scanner judged nothing; login passwords kept
+  out of the audit log** (2026-12-03, four DeepSeek audits: business800,
+  business500, superfast, business100; each claim checked against the code
+  and the servers). (1) `scan-upload` (the WAF upload approver, rule
+  7700101) answered "1 xPGuard: clean" for every file: the web server's
+  temporary copy can belong to root, and root's files are skipped as the
+  system's (ScanRootFiles), so even `system($_GET['cmd'])` and the agent's
+  own quarantined malware passed. Reproduced here (root-owned: clean;
+  the same file owned by nobody: PHP.Backdoor.CommandInjection).
+  `scanner.UploadVerdict` judges an upload by content whoever owns it
+  (Scanner.ignoreOwner); scans still leave root's files. Test:
+  TestUploadVerdictIgnoresOwner. (2) The login counting rules (7700401-7700407,
+  the WooCommerce checkout count, the CAPTCHA pass-cookie rules) were
+  "pass,log": ModSecurity then writes the transaction to its audit log, and
+  cPanel's audit parts include the request body, so XML-RPC and wp-login.php
+  passwords sat there in plain text (business800). They are now
+  "pass,log,noauditlog" (CRS 4.30 uses noauditlog too, so LiteSpeed takes
+  it): the error log line the agent counts stays. Test:
+  TestLoginRulesKeepPasswordsOutOfAuditLog. Checked and not changed:
+  business100's agent is at 3.7% CPU after 0.24.93 (was 160%; the
+  "log reader" blamed is 0.1-0.2% in every profile); superfast runs
+  fanotify on the whole filesystem (`realtime_whole_filesystem: true`), and
+  the auditor's "new folder not watched" test files were written as root,
+  which the scanner skips by design; the ClamAV-format signatures are loaded
+  (50-58 MB in every profile; the auditor looked in an empty folder);
+  "@ipMatchFromFile per request" (ModSecurity reads the files when the
+  rules load); "Hash is full" was 2026-11-10 and fixed then
+  (capTempBans); CMS updates for sites whose database is down are already
+  skipped; WAF events are kept 35 days (SQLite reuses the free pages; no
+  VACUUM on a live 3 GB database); real AI crawlers are allowed by design.
+  Open: bookbymarye.com's `legal-notice/uploads/icons/v1/src/mel/oluf/admin.php`
+  (superfast, 24 KB) is not detected by a path scan: the owner is asked for
+  the file to build a signature.
 - **Release 0.24.93: flood bans hold in a whitelisted country; the
   CAPTCHA ports are rate-limited per address** (2026-12-03, business100
   after 0.24.92). The detector had banned ~950 flood addresses, but (1) the

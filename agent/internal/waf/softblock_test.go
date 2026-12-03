@@ -121,3 +121,27 @@ func TestRuleIDsUnique(t *testing.T) {
 		}
 	}
 }
+
+// business800, 2026-12-03: the login counting rules ("pass,log") put every
+// login attempt in ModSecurity's audit log, whose entries hold the request
+// body: XML-RPC and wp-login.php passwords in plain text. They log to the
+// error log only (noauditlog), which is where the agent counts them.
+func TestLoginRulesKeepPasswordsOutOfAuditLog(t *testing.T) {
+	m := learnManager(t)
+	c := m.Settings.Get().WAF
+	ct := &Central{URL: "https://captcha.example.org/v", ServerID: "15d69a72-653a-47b6-90f6-fde737bce061", SitePage: true,
+		Slots: [][]string{{strings.Repeat("ab", 16)}}, Suspects: []string{"192.0.2.1"}}
+	out := Render(c, Options{Dir: "/r", Central: ct})
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "xPGuard - Login attempt") || strings.Contains(l, "xPGuard - Failed login") || strings.Contains(l, "CAPTCHA pass cookie used") {
+			n++
+			if !strings.Contains(l, ",noauditlog,") {
+				t.Errorf("rule writes its request (and password) to the audit log: %s", l)
+			}
+		}
+	}
+	if n < 4 {
+		t.Fatalf("only %d login rules rendered", n)
+	}
+}

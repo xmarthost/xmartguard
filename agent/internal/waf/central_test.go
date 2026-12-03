@@ -157,7 +157,7 @@ func TestCentralSiteMode(t *testing.T) {
 		`  SecRule REMOTE_ADDR "!@ipMatchFromFile /etc/xpguard/waf/captcha-pass.txt" "t:none,chain"`,
 		`SecRule &REQUEST_HEADERS:Cookie "@eq 0" "t:none,chain"`, `SecRule REQUEST_HEADERS:Cookie "!@rx (?:^|;)\s*xg_gate=(?:` + tok + `|fedcba9876543210fedcba9876543210)\s*(?:;|$)" "t:none,chain"`,
 		// Which value a suspect sends, one rule per slot (shared passes).
-		"id:7700910,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,pass,log,msg:'xPGuard - CAPTCHA pass cookie used'", "id:7700911,",
+		"id:7700910,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,pass,log,noauditlog,msg:'xPGuard - CAPTCHA pass cookie used'", "id:7700911,",
 		`SecRule REQUEST_HEADERS:Cookie "@rx (?:^|;)\s*xg_gate=(?:fedcba9876543210fedcba9876543210)\s*(?:;|$)" "t:none"`,
 	} {
 		if !strings.Contains(out, want) {

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/xmarthost/xmartguard/agent/internal/settings"
 )
 
 // Tests run as root: their files are root's, so the scanner must look at them.
@@ -199,5 +201,35 @@ func TestScheduleZone(t *testing.T) {
 	}
 	if ScheduleZone("Nowhere/Invalid").String() != DefaultScheduleTZ || ScheduleZone("Europe/Berlin").String() != "Europe/Berlin" {
 		t.Fatal("zones")
+	}
+}
+
+// server1.superfast, 2026-12-03: the WAF's upload approver (scan-upload)
+// answered "clean" for every upload, even a one-line command shell and the
+// agent's own quarantined malware, because the temporary copy belonged to
+// root and root's files are skipped as the system's. An upload is judged
+// by its content, whoever owns it; the scans still leave root's files.
+func TestUploadVerdictIgnoresOwner(t *testing.T) {
+	system(t)
+	dir := t.TempDir()
+	// The web server's temporary name: no extension.
+	p := filepath.Join(dir, "20261203-110001-abc")
+	if err := os.WriteFile(p, []byte(malicious["exec.php"]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(p, 0, 0); err != nil {
+		t.Skip("needs root to make a root-owned file")
+	}
+	if d := UploadVerdict(p); d == nil || d.Category != CatVirus {
+		t.Fatalf("upload verdict: %+v", d)
+	}
+	info, _ := os.Stat(p)
+	if _, err := NewOffline().CheckFile(p, info, settings.Scanner{MaxFileSizeMB: 32}); err != ErrTrusted {
+		t.Fatalf("scan of a root file: %v", err)
+	}
+	clean := filepath.Join(dir, "20261203-110002-def")
+	os.WriteFile(clean, []byte("<?php echo 'hello';"), 0o600)
+	if d := UploadVerdict(clean); d != nil {
+		t.Fatalf("clean upload flagged: %+v", d)
 	}
 }

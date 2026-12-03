@@ -961,38 +961,42 @@ func Render(c settings.WAF, o Options) string {
 	if c.BruteForce {
 		// Successful WordPress logins redirect (302); a failed one shows the form again (200).
 		if !off[IDLoginWP] {
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,msg:'xPGuard - Failed login: WordPress',tag:'xpguard/login',chain"`, IDLoginWP)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,noauditlog,msg:'xPGuard - Failed login: WordPress',tag:'xpguard/login',chain"`, IDLoginWP)
 			w(`  SecRule REQUEST_FILENAME "@rx /wp-login\.php(?:/|$)" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"`)
 			w(`  SecRule RESPONSE_STATUS "@streq 200" "t:none"`)
 		}
 		if !off[IDCheckoutTry] {
 			// Block Checkout (Store API) and the classic checkout (wc-ajax).
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,msg:'xPGuard - Checkout attempt: WooCommerce',tag:'xpguard/login',chain"`, IDCheckoutTry)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,noauditlog,msg:'xPGuard - Checkout attempt: WooCommerce',tag:'xpguard/login',chain"`, IDCheckoutTry)
 			w(`  SecRule REQUEST_URI "@rx (?:/wp-json/+wc/+store(?:/+v\d+)?/+checkout\b|[?&]rest_route=/+wc/+store(?:/+v\d+)?/+checkout\b|[?&]wc-ajax=checkout\b)" "t:none,t:urlDecodeUni,t:lowercase"`)
 		}
 		if !off[IDLoginAppPass] {
 			// Application passwords are guessed on the REST API, where no
 			// login page is involved.
-			w(`SecRule REQUEST_HEADERS:Authorization "@rx (?i)^basic\s" "id:%d,phase:3,pass,log,msg:'xPGuard - Failed login: WordPress application password',tag:'xpguard/login',chain"`, IDLoginAppPass)
+			w(`SecRule REQUEST_HEADERS:Authorization "@rx (?i)^basic\s" "id:%d,phase:3,pass,log,noauditlog,msg:'xPGuard - Failed login: WordPress application password',tag:'xpguard/login',chain"`, IDLoginAppPass)
 			w(`  SecRule REQUEST_URI "@rx (?:/wp-json/|[?&]rest_route=)" "t:none,t:urlDecodeUni,t:lowercase,chain"`)
 			w(`  SecRule RESPONSE_STATUS "@streq 401" "t:none"`)
 		}
+		// Login counting rules log to the error log only (noauditlog): an
+		// audit log entry holds the request body, and with it the password
+		// of every login attempt (XML-RPC's <string>password</string>,
+		// wp-login.php's pwd=), in plain text (business800, 2026-12-03).
 		if !off[IDLoginXMLRPC] {
 			// Only calls that log in (wp.*, blogger.*, metaWeblog.*, mt.*,
 			// multicall): not pingbacks, Jetpack's own jetpack.* calls or
 			// system.listMethods.
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,msg:'xPGuard - Login attempt: XML-RPC',tag:'xpguard/login',chain"`, IDLoginXMLRPC)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,noauditlog,msg:'xPGuard - Login attempt: XML-RPC',tag:'xpguard/login',chain"`, IDLoginXMLRPC)
 			w(`  SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"`)
 			w(`  SecRule REQUEST_BODY "@rx <methodname>\s*(?:wp\.|blogger\.|metaweblog\.|mt\.|system\.multicall)" "t:none,t:lowercase"`)
 		}
 		if !off[IDLoginJoomla] {
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,msg:'xPGuard - Login attempt: Joomla',tag:'xpguard/login',chain"`, IDLoginJoomla)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:2,pass,log,noauditlog,msg:'xPGuard - Login attempt: Joomla',tag:'xpguard/login',chain"`, IDLoginJoomla)
 			w(`  SecRule REQUEST_FILENAME "@rx /administrator/index\.php(?:/|$)" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"`)
 			w(`  SecRule ARGS:task "@streq login" "t:none,t:lowercase"`)
 		}
 		if !off[IDLoginOpenCart] {
 			// A successful login redirects (302); a failed one shows the form (200).
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,msg:'xPGuard - Login attempt: OpenCart',tag:'xpguard/login',chain"`, IDLoginOpenCart)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,noauditlog,msg:'xPGuard - Login attempt: OpenCart',tag:'xpguard/login',chain"`, IDLoginOpenCart)
 			w(`  SecRule REQUEST_FILENAME "@rx /admin/index\.php(?:/|$)" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"`)
 			w(`  SecRule ARGS:route "@rx ^common/login" "t:none,t:lowercase,chain"`)
 			w(`  SecRule RESPONSE_STATUS "@streq 200" "t:none"`)
@@ -1006,7 +1010,7 @@ func Render(c settings.WAF, o Options) string {
 		if len(custom) > 0 && !off[IDLoginCustom] {
 			// Like WordPress: a failed login shows the form again (200), a
 			// successful one redirects.
-			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,msg:'xPGuard - Login attempt: protected URL',tag:'xpguard/login',chain"`, IDLoginCustom)
+			w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:3,pass,log,noauditlog,msg:'xPGuard - Login attempt: protected URL',tag:'xpguard/login',chain"`, IDLoginCustom)
 			w(`  SecRule REQUEST_FILENAME "@rx (?:%s)(?:/|$)" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"`, strings.Join(custom, "|"))
 			w(`  SecRule RESPONSE_STATUS "@streq 200" "t:none"`)
 		}
@@ -1150,7 +1154,7 @@ func Render(c settings.WAF, o Options) string {
 				if len(sl) == 0 {
 					continue
 				}
-				w(`SecRule REQUEST_FILENAME "@rx (?:%s)(?:/|$)" "id:%d,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,pass,log,msg:'xPGuard - CAPTCHA pass cookie used',tag:'xpguard/captcha',chain"`,
+				w(`SecRule REQUEST_FILENAME "@rx (?:%s)(?:/|$)" "id:%d,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,pass,log,noauditlog,msg:'xPGuard - CAPTCHA pass cookie used',tag:'xpguard/captcha',chain"`,
 					strings.Join(urls, "|"), IDCentralPassUsed+i)
 				if !ct.All {
 					w(`  SecRule TX:xg_suspect "@eq 1" "t:none,chain"`)
@@ -1164,7 +1168,7 @@ func Render(c settings.WAF, o Options) string {
 				if len(sl) == 0 {
 					continue
 				}
-				w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:1,t:none,pass,log,msg:'xPGuard - CAPTCHA pass cookie used',tag:'xpguard/captcha',chain"`, IDCentralPassPost+i)
+				w(`SecRule REQUEST_METHOD "@streq POST" "id:%d,phase:1,t:none,pass,log,noauditlog,msg:'xPGuard - CAPTCHA pass cookie used',tag:'xpguard/captcha',chain"`, IDCentralPassPost+i)
 				w(`  SecRule REQUEST_HEADERS:Cookie "@rx (?:^|;)\s*%s=(?:%s)\s*(?:;|$)" "t:none,setvar:tx.xg_passed=1"`, GateCookie, strings.Join(sl, "|"))
 			}
 		}
