@@ -2797,3 +2797,57 @@ func TestRecheckDetectedAppleDouble(t *testing.T) {
 		t.Fatalf("%+v %v", rep, err)
 	}
 }
+
+// superfast, bookbymarye.com (2026-12-03): admin.php was a ZIP archive whose
+// stored first entry held PHP that includes the file itself as a phar
+// through php://filter (rot13, base64, zlib) to run the shell compressed in
+// the second entry. Missed by every scan. Inert fixture: the same shape,
+// no payload. A real .phar or .zip, and a PHP file that merely mentions a
+// ZIP header, stay clean.
+func TestFleetZipPolyglotLoader(t *testing.T) {
+	mk := func(entries map[string]string, method uint16) []byte {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		for _, name := range []string{"a.itm", "b.itz"} {
+			if c, ok := entries[name]; ok {
+				f, _ := w.CreateHeader(&zip.FileHeader{Name: name, Method: method})
+				f.Write([]byte(c))
+			}
+		}
+		w.Close()
+		return b.Bytes()
+	}
+	loader := mk(map[string]string{
+		"a.itm": `/*noise*/<?=/*x*/(null)//y` + "\n" + `;InclUDe_onCE(RawURldECODE('%8F%97%8F')./*z*/__FiLE__."/b.itz");?>`,
+		"b.itz": "inert",
+	}, zip.Store)
+	root := writeTree(t, map[string]string{
+		"legal-notice/uploads/icons/admin.php": string(loader),
+		"plain.php":                            string(mk(map[string]string{"a.itm": "<?php echo 1;", "b.itz": "x"}, zip.Store)),
+		"tool.phar":                            string(loader),
+		"backup.zip":                           string(loader),
+		"note.php":                             "<?php // a ZIP starts with PK\x03\x04\necho 1;",
+	})
+	s := newScanner(t)
+	cfg := s.Settings.Get().Scanner
+	check := func(rel string) *Detection {
+		p := filepath.Join(root, rel)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, _ := s.CheckFile(p, info, cfg)
+		return d
+	}
+	if d := check("legal-notice/uploads/icons/admin.php"); d == nil || d.Signature != "PHP.Loader.ZipPolyglot" || d.Category != CatVirus {
+		t.Fatalf("loader: %+v", d)
+	}
+	if d := check("plain.php"); d == nil || d.Signature != "PHP.Suspicious.ZipAsPHP" {
+		t.Fatalf("zip saved as .php: %+v", d)
+	}
+	for _, rel := range []string{"tool.phar", "backup.zip", "note.php"} {
+		if d := check(rel); d != nil && strings.Contains(d.Signature, "Zip") {
+			t.Errorf("%s: %+v", rel, d)
+		}
+	}
+}

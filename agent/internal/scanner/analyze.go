@@ -8,6 +8,9 @@ import (
 
 // analyze runs the heuristic analyzers appropriate for the file extension.
 func analyze(ext string, content []byte) *Detection {
+	if d := zipPolyglot(ext, content); d != nil {
+		return d
+	}
 	if ext == ".ini" || ext == ".htaccess" {
 		if d := configLoader(content); d != nil {
 			return d
@@ -143,4 +146,28 @@ func otherInterpreter(content []byte) bool {
 	}
 	line, _, _ := bytes.Cut(content[:min(len(content), 200)], []byte("\n"))
 	return !bytes.Contains(line, []byte("php"))
+}
+
+// zipPolyglot: a script PHP runs that is really a ZIP archive. PHP prints
+// the archive's binary header as text and runs the code of an entry stored
+// uncompressed; that code includes the file itself as a phar
+// ("php://filter/string.rot13|convert.base64-decode|zlib.inflate/resource=phar://"
+// . __FILE__ . "/<entry>"), so the real shell sits compressed and encoded
+// in a second entry, out of reach of text rules. superfast, bookbymarye.com
+// (2026-12-03): legal-notice/uploads/icons/v1/src/mel/oluf/admin.php, a
+// 24 KB loader behind comment noise and mixed-case names, missed by every
+// scan. No genuine .php file starts with a ZIP header.
+func zipPolyglot(ext string, content []byte) *Detection {
+	runs := strings.HasPrefix(ext, ".php") && ext != ".phar" && ext != ".phps" || ext == ".phtml" || ext == ".pht" || ext == ".inc"
+	if !runs || !bytes.HasPrefix(content, []byte("PK\x03\x04")) {
+		return nil
+	}
+	low := lowerASCII(content)
+	if !bytes.Contains(low, []byte("<?php")) && !bytes.Contains(low, []byte("<?=")) {
+		return nil
+	}
+	if bytes.Contains(low, []byte("__file__")) && (bytes.Contains(low, []byte("include")) || bytes.Contains(low, []byte("require"))) {
+		return &Detection{CatVirus, "PHP.Loader.ZipPolyglot"}
+	}
+	return &Detection{CatSuspicious, "PHP.Suspicious.ZipAsPHP"}
 }

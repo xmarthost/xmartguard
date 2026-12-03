@@ -22,8 +22,8 @@ import (
 // The full scan follows on the next weekend night (see Scheduler).
 
 // DetectionVersion changes with a release whose rules find files earlier
-// ones did not (wave 2 of 2026-11-14).
-const DetectionVersion = "2026-11-14"
+// ones did not (wave 2 of 2026-11-14; the ZIP polyglot loader, 2026-12-03).
+const DetectionVersion = "2026-12-03"
 
 // hintNames: file names of the malware in the evidence sets (2026-10-28 to
 // 2026-11-14: cPGuard quarantine, ClickFix, expresswrap, bitepestcontrol,

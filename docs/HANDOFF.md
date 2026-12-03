@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.94** (see `VERSION`).
+- Current release: **0.24.95** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,24 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.95: ZIP polyglot loader** (2026-12-03, superfast,
+  bookbymarye.com `legal-notice/uploads/icons/v1/src/mel/oluf/admin.php`,
+  24 KB, sent by the owner; missed by every scan and by the path scan of
+  0.24.94's review). The file is a ZIP archive: its first entry, stored
+  uncompressed, holds PHP behind comment noise and mixed-case names
+  (`ob_enD_clEAN().exiT(InclUDe_onCE(~RawURldECODE(...).__FiLE__."/"...))`)
+  that includes the file itself as
+  `php://filter/string.rot13|convert.base64-decode|zlib.inflate/resource=phar://<file>/<entry 2>`;
+  the second entry is the shell (another obfuscated eval) compressed and
+  encoded, out of reach of text rules. New `zipPolyglot` (analyze.go, first
+  check): a file PHP runs (.php*, not .phar/.phps; .phtml, .pht, .inc) that
+  starts with a ZIP header and holds a PHP tag is PHP.Loader.ZipPolyglot
+  (virus) when it includes itself (include/require and __FILE__), otherwise
+  PHP.Suspicious.ZipAsPHP. No genuine .php starts with a ZIP header.
+  DetectionVersion 2026-12-03 (the hint sweep re-checks admin.php and
+  uploads/ copies at once). Test: TestFleetZipPolyglotLoader (inert
+  fixture; .phar, .zip and a PHP file mentioning the header stay clean).
+  The upload approver (0.24.94) blocks it too.
 - **Release 0.24.94: upload scanner judged nothing; login passwords kept
   out of the audit log** (2026-12-03, four DeepSeek audits: business800,
   business500, superfast, business100; each claim checked against the code
