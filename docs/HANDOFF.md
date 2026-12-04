@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.95** (see `VERSION`).
+- Current release: **0.24.96** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,41 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.96: a compromised cPanel account's kit** (2026-12-04,
+  business100; accounts thespark, alaikabl, ajokaorg, gunsacce, otctdnwa,
+  tecnsolu; evidence zip from the owner, checked against the scanner: 2 of
+  65 files caught before, every malicious one after). The agent had
+  disabled the miner's crontab line and alerted on the miners, but:
+  (1) shell startup files were never read (no extension, no script start):
+  `shellStartup` judges ~/.bashrc, .bash_profile, .profile, .zshrc and
+  ~/.ssh/rc: an encoded command run (`echo <b64>|base64 -d|bash`,
+  `eval "$(echo '<b64>' | base64 -d | gunzip)"`) is
+  Shell.Persistence.EncodedCommand, an account library preloaded
+  (LD_PRELOAD=~/.local/lib/libglib-2.0.so.0) LibraryPreload, `exec -a '['`
+  KernelThreadName, a blob in ~/.ssh/rc SSHRC; the hint sweep looks at
+  these files. (2) Miners "[mm_percpu_wq]" and "[kstrp]" were recognised
+  but only alerted on for days: processes.kill was off. A Malicious process
+  is now killed whatever the setting (the setting decides for suspicious
+  ones). An account's program named like a system service anywhere in the
+  home (gsocket as ~/.ssh/authorized_key/sshd, installed again on thespark
+  on 2026-12-04 after the cleanup, only alerted on) is Malicious, and its
+  file Binary.ELF.FakeSystemService. A program in ~/.config (the miner
+  ~/.config/htop/defunct, stripped, config in defunct.dat) is
+  Binary.ELF.InAccountConfig. (3) Web shells: PHP.Obfuscated.ChunkedBase64Eval
+  (200+ `$z .= "xxxx";` pieces, base64 twice, eval; 557-590 KB),
+  PHP.Backdoor.RemoteTempInclude (URL from single-character arrays, curl,
+  tmpfile() include), PHP.Webshell.WebConsole (nickola's Web Console),
+  PHP.Webshell.FileManager (paths swapped from ["/","\\",".",":"]).
+  (4) Gambling doorways: a folder index of a WordPress site with a slot
+  title and slot words all over it, or numbered brands (KL108 Slot88,
+  SUNDA787; \bslot\b missed "Slot88"): HTML.SEOSpam.GamblingDoorway; the
+  generator (list.txt, path.txt, template.php) PHP.SEOSpam.DoorwayGenerator
+  and its template (`<?php echo $BRANDS ?>`) DoorwayTemplate.
+  DetectionVersion 2026-12-04. Tests: TestFleetCompromisedAccountKit (inert
+  fixtures and clean startup files, a booking page, a casino site of its
+  own), TestMaliciousKilledWithKillingOff (a real "[xg_test_wq]" process,
+  fails without the fix), TestAssessLevels. Not changed: ~/.trash is still
+  skipped (cPanel's deleted files, not served).
 - **Release 0.24.95: ZIP polyglot loader** (2026-12-03, superfast,
   bookbymarye.com `legal-notice/uploads/icons/v1/src/mel/oluf/admin.php`,
   24 KB, sent by the owner; missed by every scan and by the path scan of

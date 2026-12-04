@@ -163,7 +163,12 @@ func TestAssessLevels(t *testing.T) {
 		{ProcInfo{Exe: home + "/.bun/bin/bun", Cmdline: "bun run start"}, Clean},
 		{ProcInfo{Exe: home + "/.cache/puppeteer/chrome/linux-126/chrome-linux64/chrome", Cmdline: "chrome --headless"}, Clean},
 		{ProcInfo{Exe: home + "/public_html/node_modules/@esbuild/linux-x64/bin/esbuild", Cmdline: "esbuild --service"}, Clean},
-		{ProcInfo{Exe: home + "/.config/.x/kworker", Cmdline: "kworker"}, Suspicious},
+		// Named like a kernel worker: posing as the system (it was only
+		// suspicious before business100's miners and gsocket, 2026-12-04).
+		{ProcInfo{Exe: home + "/.config/.x/kworker", Cmdline: "kworker"}, Malicious},
+		{ProcInfo{Exe: home + "/.ssh/authorized_key/sshd", Cmdline: home + "/.ssh/authorized_key/sshd"}, Malicious},
+		{ProcInfo{Exe: home + "/.config/htop/defunct", Cmdline: "[mm_percpu_wq]"}, Malicious},
+		{ProcInfo{Exe: home + "/.config/.x/updater", Cmdline: "updater"}, Suspicious},
 		{ProcInfo{Exe: "/tmp/.ICE/sd", Cmdline: "sd"}, Suspicious},
 		{ProcInfo{Exe: home + "/.nvm/versions/node/v20/bin/node", Cmdline: "node x.js -o stratum+tcp://pool.example:3333"}, Malicious},
 		// cPanel's cron job for WordPress (business500 killed these as

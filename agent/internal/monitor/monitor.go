@@ -351,6 +351,10 @@ func Assess(p ProcInfo, home string) (string, Level) {
 		switch {
 		case web && (scanner.SystemServiceName(filepath.Base(argv0)) || scanner.SystemServiceName(filepath.Base(exe))):
 			return "program in the website folder poses as the system service " + filepath.Base(argv0), Malicious
+		// Anywhere in the account: gsocket's program ran as
+		// ~/.ssh/authorized_key/sshd (business100, 2026-12-04).
+		case home != "" && strings.HasPrefix(exe, home+"/") && scanner.SystemServiceName(filepath.Base(exe)):
+			return "an account's program poses as the system service " + filepath.Base(exe), Malicious
 		case web && deleted:
 			return "program ran from the website folder and was deleted from disk (malware hides so)", Malicious
 		}
@@ -565,7 +569,12 @@ func (m *Monitor) CheckProcesses() {
 		}
 		m.cpu[key] = cpuSample{p.CPUTicks, now}
 		action := "alerted"
-		if cfg.Kill && !m.killed[key] && ShouldKill(level, p.Age, life, recent) && m.samePID(p) {
+		// A malicious process (a miner or reverse shell by its command
+		// line, a program posing as a kernel thread or system service) is
+		// killed whatever the setting: with killing off, miners named
+		// "[mm_percpu_wq]" and "[kstrp]" ran for days, alerted every hour
+		// (business100, 2026-12-04). The setting decides for suspicious ones.
+		if (cfg.Kill || level == Malicious) && !m.killed[key] && ShouldKill(level, p.Age, life, recent) && m.samePID(p) {
 			if err := syscall.Kill(p.PID, syscall.SIGKILL); err == nil {
 				action = "killed"
 				m.killed[key] = true

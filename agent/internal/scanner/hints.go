@@ -22,8 +22,9 @@ import (
 // The full scan follows on the next weekend night (see Scheduler).
 
 // DetectionVersion changes with a release whose rules find files earlier
-// ones did not (wave 2 of 2026-11-14; the ZIP polyglot loader, 2026-12-03).
-const DetectionVersion = "2026-12-03"
+// ones did not (wave 2 of 2026-11-14; the ZIP polyglot loader, 2026-12-03;
+// business100's compromised accounts, 2026-12-04).
+const DetectionVersion = "2026-12-04"
 
 // hintNames: file names of the malware in the evidence sets (2026-10-28 to
 // 2026-11-14: cPGuard quarantine, ClickFix, expresswrap, bitepestcontrol,
@@ -67,6 +68,10 @@ var hintRoots = FullRoots
 func HintCandidate(path string, d fs.DirEntry) bool {
 	name := d.Name()
 	low := strings.ToLower(name)
+	// Shell startup files and ~/.ssh/rc (business100, 2026-12-04).
+	if shellStartupFiles[name] || name == "rc" && filepath.Base(filepath.Dir(path)) == ".ssh" {
+		return true
+	}
 	if hintNames[low] {
 		if min, ok := hintMinSize[low]; ok {
 			info, err := d.Info()

@@ -6,10 +6,13 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/xmarthost/xmartguard/agent/internal/settings"
 	"github.com/xmarthost/xmartguard/agent/internal/store"
@@ -107,5 +110,43 @@ func TestKillChecksStartTime(t *testing.T) {
 	m.CheckProcesses()
 	if len(m.killed) != 0 {
 		t.Fatalf("killed not pruned: %v", m.killed)
+	}
+}
+
+// business100, 2026-12-04: miners named "[mm_percpu_wq]" and "[kstrp]"
+// were recognised (posing as kernel threads) but only alerted on, hour
+// after hour, because killing was switched off. A malicious process is
+// killed whatever the setting; suspicious ones still follow it.
+func TestMaliciousKilledWithKillingOff(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	m, dir := newTestMonitor(t)
+	m.Settings.Patch([]byte(`{"processes":{"enabled":true,"kill":false}}`))
+	m.ProcRoot = "/proc"
+	m.Users = func() map[string]string { return map[string]string{"nobody": dir} }
+	pr, pw, _ := os.Pipe()
+	defer pw.Close()
+	cmd := exec.Command("/bin/bash", "-c", `exec -a "[xg_test_wq]" cat`)
+	cmd.Stdin = pr
+	// An account's process (the monitor leaves system accounts alone).
+	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: 65534, Gid: 65534}}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	defer cmd.Process.Kill()
+	time.Sleep(300 * time.Millisecond)
+	m.CheckProcesses()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("a program posing as a kernel thread was left running with killing off")
+	}
+	var ev string
+	m.DB.QueryRow(`SELECT action FROM monitor_events WHERE subject LIKE '%xg_test_wq%'`).Scan(&ev)
+	if ev != "killed" {
+		t.Fatalf("event action %q", ev)
 	}
 }

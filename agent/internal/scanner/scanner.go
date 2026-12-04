@@ -607,6 +607,19 @@ func (s *Scanner) contentVerdict(path, ext string, content []byte) (*Detection, 
 	if d := hiddenHexScript(path, content); d != nil {
 		return final(d)
 	}
+	// The business100 incident (shellpersist.go): shell startup files,
+	// its web shell families and gambling doorway folders.
+	if d := shellStartup(path, content); d != nil {
+		return final(d)
+	}
+	if !IsELF(content) {
+		if d := incidentShells(ext, content, lowerASCII(content)); d != nil {
+			return final(d)
+		}
+		if d := gamblingDoorwayFolder(path, ext, content); d != nil {
+			return final(d)
+		}
+	}
 	// A PHP file planted among WordPress core's styles and images, hidden
 	// or in the logs folder.
 	// (Not a macOS AppleDouble file: "._name.php" beside a folder unpacked
@@ -792,6 +805,10 @@ func binaryCheck(path string, head []byte) (*Detection, error) {
 		return &Detection{CatVirus, "Binary.ELF.HiddenInWebsite"}, nil
 	case web && SystemServiceName(base):
 		return &Detection{CatVirus, "Binary.ELF.FakeSystemService"}, nil
+	// Anywhere in the account (not a build folder): gsocket's program as
+	// ~/.ssh/authorized_key/sshd (business100, 2026-12-04).
+	case homeDepth(parts) > 0 && SystemServiceName(base) && !lib:
+		return &Detection{CatVirus, "Binary.ELF.FakeSystemService"}, nil
 	// Image optimizers ship their tools (EWWW: optipng, gifsicle,
 	// jpegtran, pngquant, cwebp), and applications their libraries (.so).
 	case wpContent && imageTools[strings.ToLower(base)], lib:
@@ -800,6 +817,8 @@ func binaryCheck(path string, head []byte) (*Detection, error) {
 		return &Detection{CatBinary, "Binary.ELF.InWordPressContent"}, nil
 	case web:
 		return &Detection{CatBinary, "Binary.ELF.InWebOrTempDir"}, nil
+	case accountConfigProgram(path):
+		return &Detection{CatBinary, "Binary.ELF.InAccountConfig"}, nil
 	}
 	return nil, nil
 }
