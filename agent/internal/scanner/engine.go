@@ -64,7 +64,7 @@ func EngineCores(speed string, cpus int) int {
 	switch speed {
 	case "low":
 		return 1
-	case "fast":
+	case "fast", SpeedManual:
 		return max(1, min(cpus/2, 32))
 	}
 	return max(1, min(cpus/4, 8)) // auto

@@ -1294,6 +1294,10 @@ func (s *Scanner) run(ctx context.Context, id int64, kind string, roots []string
 		// New, transferred and restored accounts: scanned at once, gently.
 		cfg.ScanSpeed = "low"
 	}
+	if kind == "path" {
+		// A folder someone asked for and waits on (SpeedManual).
+		cfg.ScanSpeed = SpeedManual
+	}
 	var infected atomic.Int64
 	var base int64 // files of earlier attempts
 	unitsDone := 0

@@ -871,3 +871,25 @@ func TestNewSiteScansStartAgainAfterRestart(t *testing.T) {
 		t.Fatalf("%+v", sc)
 	}
 }
+
+// business100, 2026-12-04: the path scan of one infected account ran at
+// ~20 files a second, one thread, pausing a minute at a time while the
+// busy server's load stayed high. A scan someone waits on uses the fast
+// thread count and does not pause (still at the lowest priority);
+// scheduled scans keep pausing.
+func TestManualScanDoesNotPause(t *testing.T) {
+	if busyLimit(SpeedManual) < 1e9 {
+		t.Fatalf("manual scans pause at load %v", busyLimit(SpeedManual))
+	}
+	if busyLimit("auto") != 1.0 || busyLimit("low") != 0.7 {
+		t.Fatal("scheduled scans' pause limits changed")
+	}
+	if EngineCores(SpeedManual, 16) != 8 || maxWorkers(SpeedManual, 16) != 8 || EngineCores("auto", 16) != 4 {
+		t.Fatalf("threads: manual %d/%d, auto %d", EngineCores(SpeedManual, 16), maxWorkers(SpeedManual, 16), EngineCores("auto", 16))
+	}
+	start := time.Now()
+	waitForIdle(context.Background(), SpeedManual)
+	if time.Since(start) > 100*time.Millisecond {
+		t.Fatal("manual scan waited")
+	}
+}

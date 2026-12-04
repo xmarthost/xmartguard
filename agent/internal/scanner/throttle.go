@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"context"
+	"math"
 	"os"
 	"runtime"
 	"strconv"
@@ -210,8 +211,20 @@ func currentLoad() float64 {
 // busyLimit is the load per CPU above which every scan thread pauses (an
 // overloaded server, e.g. waiting on a slow disk, which CPU time alone
 // does not show).
+// SpeedManual is the speed of a scan of one folder that an administrator
+// or the account's owner started and waits on: as many threads as "fast"
+// and no pauses while the server is busy, still at the lowest CPU and disk
+// priority, so the sites keep the CPU they need and the scan takes what
+// they leave. On business100 (load 25-40 on 16 cores) the path scan of one
+// infected account ran at ~20 files a second for half an hour: one thread,
+// paused a minute at a time because the server was "overloaded"
+// (2026-12-04). Scheduled scans keep the gentle setting.
+const SpeedManual = "manual"
+
 func busyLimit(speed string) float64 {
 	switch speed {
+	case SpeedManual:
+		return math.MaxFloat64
 	case "low":
 		return 0.7
 	case "fast":

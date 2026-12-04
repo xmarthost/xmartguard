@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.96** (see `VERSION`).
+- Current release: **0.24.97** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,19 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.97: a path scan someone waits on does not crawl**
+  (2026-12-04, business100). The owner's path scan of /home2/thespark ran at
+  ~20 files a second (35,800 files in 30 minutes; the server's full scans
+  do ~150): scans run at the lowest CPU and disk priority, "auto" starts one
+  thread and adds more only from free CPU, and every file waits up to a
+  minute while the load per CPU is above 1.0; business100 (MariaDB 270%+,
+  load 25-40 on 16 cores) is always above it. A path scan (kind "path", one
+  folder an administrator or the account's owner started) now runs with
+  `SpeedManual`: the fast thread count (half the CPUs, at most 32) and no
+  load pauses, still at the lowest priority, so the kernel gives the sites
+  the CPU first. New-site scans stay "low"; scheduled scans keep their
+  speed and pauses. Not a setting (settings still take auto/low/fast).
+  Test: TestManualScanDoesNotPause.
 - **Release 0.24.96: a compromised cPanel account's kit** (2026-12-04,
   business100; accounts thespark, alaikabl, ajokaorg, gunsacce, otctdnwa,
   tecnsolu; evidence zip from the owner, checked against the scanner: 2 of
