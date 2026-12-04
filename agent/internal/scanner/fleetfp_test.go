@@ -2939,3 +2939,32 @@ func TestFleetCompromisedAccountKit(t *testing.T) {
 		t.Errorf("a tool in ~/.local/bin: %+v", d)
 	}
 }
+
+// business100, 2026-12-04 (Imunify360's Proactive Defense, while xPGuard
+// was off there): sites ran PHP from /tmp/temp_<hash>.temp, the code a
+// dropper received and wrote to a temporary file to include it. ".temp" is
+// no script extension, so the file was never read. PHP in a temporary
+// folder is judged under any name; other files there are not read.
+func TestFleetPHPInTempFile(t *testing.T) {
+	s := newScanner(t)
+	cfg := s.Settings.Get().Scanner
+	dir := t.TempDir() // under /tmp
+	if !strings.HasPrefix(dir, "/tmp/") {
+		t.Skip("temporary folder not under /tmp")
+	}
+	bad := filepath.Join(dir, "temp_782e4867779c4b41c81beb454ce062f5.temp")
+	os.WriteFile(bad, []byte(malicious["exec.php"]), 0o644)
+	info, _ := os.Stat(bad)
+	if d, _ := s.CheckFile(bad, info, cfg); d == nil || d.Category != CatVirus {
+		t.Fatalf("PHP in a .temp file: %+v", d)
+	}
+	plain := filepath.Join(dir, "sess.temp")
+	os.WriteFile(plain, []byte("a:1:{s:1:\"x\";i:1;}"), 0o644)
+	info, _ = os.Stat(plain)
+	if d, _ := s.CheckFile(plain, info, cfg); d != nil {
+		t.Fatalf("data file: %+v", d)
+	}
+	if !tmpScriptPath("/home2/u/tmp/x.temp") || tmpScriptPath("/home2/u/public_html/x.temp") {
+		t.Fatal("account tmp folder")
+	}
+}

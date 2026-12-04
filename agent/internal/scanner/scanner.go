@@ -555,7 +555,37 @@ func (s *Scanner) checkFile(path string, info fs.FileInfo, cfg settings.Scanner)
 		}
 		return d, err
 	}
+	// PHP in a temporary folder under any name: droppers write the code
+	// they received to /tmp/temp_<hash>.temp and include it (seen running
+	// for zeeittechnology.com and grandsphereexports.com on business100,
+	// 2026-12-04); ".temp" is no script extension, so it was never read.
+	if tmpScriptPath(path) && startsLikePHP(head[:n]) && info.Size() <= int64(cfg.MaxFileSizeMB)<<20 {
+		content, err := readScanned(path, info, int64(cfg.MaxFileSizeMB)<<20)
+		if err != nil {
+			return nil, err
+		}
+		return s.cachedVerdict(path, ".php", content)
+	}
 	return nil, nil
+}
+
+// tmpScriptPath: a temporary folder of the server or of an account.
+func tmpScriptPath(path string) bool {
+	for _, d := range []string{"/tmp/", "/var/tmp/", "/dev/shm/"} {
+		if strings.HasPrefix(path, d) {
+			return true
+		}
+	}
+	parts := strings.Split(path, "/")
+	d := homeDepth(parts)
+	return d > 0 && len(parts) > d+2 && parts[d+1] == "tmp"
+}
+
+// startsLikePHP: a PHP open tag at the start (after a byte-order mark or
+// white space).
+func startsLikePHP(head []byte) bool {
+	h := bytes.ToLower(bytes.TrimLeft(head, " \t\r\n\ufeff"))
+	return bytes.HasPrefix(h, []byte("<?php")) || bytes.HasPrefix(h, []byte("<?="))
 }
 
 // contentVerdict judges a script's content (read up to the size limit):

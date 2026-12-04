@@ -17,7 +17,7 @@ project. It holds the rules, the current state and what is still open.
   - `deploy/`: setup script.
   - `docs/`: notes. See `PROJECT-REPORT.md`, `WAF-RULESETS.md`,
     `TESTING.md` and `AI-TRAINING.md`.
-- Current release: **0.24.97** (see `VERSION`).
+- Current release: **0.24.98** (see `VERSION`).
 
 ## Working rules
 
@@ -345,6 +345,21 @@ WAF: next is the plan's own direct-deny rules (phase 2) from fleet logs.
   JSON parse printed nothing); WAF self-test and monitor events parse the
   indented JSON of `xpguard-agent call`. LSAPI max-children lines mostly
   do not name the account.
+- **Release 0.24.98: PHP in temporary files under any name** (2026-12-04,
+  business100 while the owner tried Imunify360 there; xPGuard was
+  uninstalled from it for the trial). Imunify360's Proactive Defense showed
+  sites (zeeittechnology.com, grandsphereexports.com) running PHP from
+  /tmp/temp_<hash>.temp: a dropper writes the code it received there and
+  includes it. ".temp" is not a script extension, so the scanner never read
+  such a file. A file in /tmp, /var/tmp, /dev/shm or an account's ~/tmp
+  that starts with a PHP tag is now judged as PHP (`tmpScriptPath`,
+  `startsLikePHP`); other files there are still not read. Test:
+  TestFleetPHPInTempFile. Also seen there, not changed without a sample:
+  /home2/dcrafthu/public_html/wp-includes/header.php (no such core file;
+  Imunify360 knew its hash) and PHP run from a .txt in brandavi's
+  Shopyworld plugin (aqogakoga/tojezhu.txt). The owner compared
+  Imunify360's features with xPGuard's; its registration failed ("Licenses
+  limit exceeded"), and the load stayed the same with xPGuard off.
 - **Release 0.24.97: a path scan someone waits on does not crawl**
   (2026-12-04, business100). The owner's path scan of /home2/thespark ran at
   ~20 files a second (35,800 files in 30 minutes; the server's full scans
